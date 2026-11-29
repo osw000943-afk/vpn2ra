@@ -132,7 +132,7 @@
   {
     "name": "traffic recorded from sing-box path",
     "status": "PASS",
-    "detail": "delta=8388854B"
+    "detail": "delta=8388853B"
   },
   {
     "name": "quota exhaustion enforced",

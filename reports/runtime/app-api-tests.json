@@ -117,7 +117,7 @@
   {
     "name": "metrics used_bytes includes the injected real DB traffic",
     "status": "PASS",
-    "detail": "240620765 >= 240620765"
+    "detail": "275486287 >= 275292895"
   },
   {
     "name": "metrics overhead is tracked separately",
@@ -130,7 +130,7 @@
     "detail": "up=683 down=1365"
   },
   {
-    "name": "metrics rate source is recorded traffic",
+    "name": "metrics rate source is recorded traffic only (no double count with live bytes)",
     "status": "PASS",
     "detail": ""
   },

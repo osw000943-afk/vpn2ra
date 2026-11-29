@@ -143,7 +143,12 @@ async function main() {
   const runs = await api('/api/admin/research/runs?limit=10', { cookie: admin.cookie });
   check('research runs are persisted', runs.status === 200 && runs.data.runs.some((r) => r.kind === 'reachability'));
 
-  // Cleanup test-only rows so production history is not polluted.
+  // Cleanup test-only rows so production history is not polluted. The
+  // authoritative users.used_* counter was raised by recordTraffic(), so it
+  // must be reduced by the same delta or the quota ledger drifts forever.
+  const markerDelta = cdb.db.prepare('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down FROM traffic_usage WHERE source=?').get(markerSource);
+  cdb.db.prepare('UPDATE users SET used_upload=MAX(0, used_upload-?), used_download=MAX(0, used_download-?) WHERE id=?')
+    .run(Number(markerDelta.up), Number(markerDelta.down), user.id);
   cdb.db.prepare('DELETE FROM traffic_usage WHERE source=?').run(markerSource);
   cdb.db.prepare('DELETE FROM carrier_reports WHERE note LIKE ?').run('core test%');
   cdb.db.prepare("DELETE FROM research_runs WHERE kind='reachability' AND target='github' AND ts>=?").run(start);

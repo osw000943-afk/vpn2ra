@@ -48,6 +48,7 @@ let lastReload = 0;
 let shuttingDown = false;
 const tlsSamples = [];
 const userByUuid = new Map();
+const pendingFlushes = new Set();
 
 function reloadUsers() {
   lastReload = Date.now();
@@ -76,49 +77,7 @@ reloadUsers();
 const userReloadTimer = setInterval(reloadUsers, 5000);
 userReloadTimer.unref();
 
-function vlessHeaderLength(head) {
-  const addons = head[17];
-  const at = 18 + addons;
-  if (at >= head.length) return 0;
-  const type = head[at];
-  let addrLen = 0;
-  if (type === 1) addrLen = 4;
-  else if (type === 3) {
-    if (at + 1 >= head.length) return 0;
-    addrLen = 1 + head[at + 1];
-  } else if (type === 4) addrLen = 16;
-  else return 0;
-  return at + addrLen + 3;
-}
-
-function parseVlessDestination(head) {
-  if (!head || head.length < 20) return null;
-  const at = 18 + (head[17] || 0);
-  if (at + 3 > head.length) return null;
-  const type = head[at];
-  let host = null, cursor = at + 1;
-  if (type === 1) {
-    if (cursor + 4 > head.length) return null;
-    host = Array.from(head.subarray(cursor, cursor + 4)).join('.');
-    cursor += 4;
-  } else if (type === 3) {
-    const len = head[cursor];
-    cursor += 1;
-    if (!len || cursor + len > head.length) return null;
-    host = head.toString('latin1', cursor, cursor + len);
-    cursor += len;
-  } else if (type === 4) {
-    if (cursor + 16 > head.length) return null;
-    const b = head.subarray(cursor, cursor + 16);
-    const parts = [];
-    for (let i = 0; i < 16; i += 2) parts.push(b[i].toString(16) + b[i + 1].toString(16));
-    host = parts.join(':');
-    cursor += 16;
-  } else return null;
-  if (cursor + 2 > head.length) return null;
-  const port = head.readUInt16BE(cursor);
-  return { host, port, kind: type === 1 || type === 4 ? 'ip' : 'domain' };
-}
+const { parseVlessHeader, parseVlessDestination } = require('./vless-header');
 
 const DEST_LOG = path.join(cdb.ROOT, 'logs', 'destination.log');
 function logDestination(userId, dest, via) {
@@ -148,8 +107,12 @@ function classify(head) {
   if (head.length < 18) return null;
   const userId = lookupUser(head.subarray(1, 17).toString('hex'));
   if (!userId) return { kind: 'unknown', first: head };
-  const hlen = vlessHeaderLength(head);
-  return { kind: 'vless', first: head, userId, headerBytes: hlen > 0 && hlen <= head.length ? hlen : 0 };
+  // Wait until the whole request header is buffered. Deciding at 18 bytes
+  // left headerBytes=0, so VLESS framing was billed as user payload.
+  const parsed = parseVlessHeader(head);
+  if (!parsed) return null;
+  return { kind: 'vless', first: head, userId, headerBytes: parsed.headerBytes,
+    destination: { host: parsed.host, port: parsed.port, kind: parsed.kind } };
 }
 
 function pipe(client, decision, meta = {}) {
@@ -162,12 +125,13 @@ function pipe(client, decision, meta = {}) {
     : decision.first;
   const targetPort = kind === 'http' ? httpPort : vlessPort;
   if (kind === 'vless' && userId) {
-    logDestination(userId, parseVlessDestination(decision.first), meta.tls ? 'vless-tls' : 'vless-tcp');
+    logDestination(userId, decision.destination || parseVlessDestination(decision.first), meta.tls ? 'vless-tls' : 'vless-tcp');
   }
   let stats = null;
   if (userId && first && first.length > headerBytes) {
     const initialUp = first.length - headerBytes;
-    stats = { up: initialUp, down: 0, flushedUp: 0, flushedDown: 0, overhead: headerBytes, flushedOverhead: 0, flushed: false };
+    stats = { up: initialUp, down: 0, flushedUp: 0, flushedDown: 0, overhead: headerBytes,
+      flushedOverhead: 0, flushed: false, lastTrafficAt: 0 };
   }
   const flush = () => {
     if (!stats || stats.flushed) return;
@@ -176,7 +140,8 @@ function pipe(client, decision, meta = {}) {
     const dov = stats.overhead - stats.flushedOverhead;
     if (du > 0 || dd > 0 || dov > 0) {
       try {
-        cdb.recordTraffic(userId, du, dd, meta.tls ? 'vless-tls-mux' : 'vless-tcp-mux', undefined, dov);
+        const ts = stats.lastTrafficAt ? new Date(stats.lastTrafficAt).toISOString() : undefined;
+        cdb.recordTraffic(userId, du, dd, meta.tls ? 'vless-tls-mux' : 'vless-tcp-mux', ts, dov);
         stats.flushedUp = stats.up;
         stats.flushedDown = stats.down;
         stats.flushedOverhead = stats.overhead;
@@ -192,8 +157,10 @@ function pipe(client, decision, meta = {}) {
     if (flushTimer) clearInterval(flushTimer);
     flush();
     stats.flushed = true;
+    pendingFlushes.delete(finish);
   };
   if (stats) {
+    pendingFlushes.add(finish);
     client.once('close', finish);
     client.once('error', finish);
   }
@@ -201,10 +168,10 @@ function pipe(client, decision, meta = {}) {
     if (first && first.length) target.write(first);
     client.pipe(target);
     target.pipe(client);
-    if (stats) client.on('data', (d) => { stats.up += d.length; });
+    if (stats) client.on('data', (d) => { stats.up += d.length; stats.lastTrafficAt = Date.now(); });
   });
   if (stats) {
-    target.on('data', (d) => { stats.down += d.length; });
+    target.on('data', (d) => { stats.down += d.length; stats.lastTrafficAt = Date.now(); });
     target.once('close', finish);
     target.once('error', finish);
   }
@@ -402,6 +369,7 @@ function shutdown() {
   shuttingDown = true;
   clearInterval(statusTimer);
   clearInterval(userReloadTimer);
+  for (const finish of [...pendingFlushes]) { try { finish(); } catch {} }
   if (tlsManager) tlsManager.close();
   writeStatus();
   const force = setTimeout(() => process.exit(0), 5000);

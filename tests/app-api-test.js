@@ -48,6 +48,9 @@ async function main() {
   const usedBefore = cdb.trafficTotals(user.id).total;
   const deviceId = crypto.randomBytes(8).toString('hex');
   cleanupFn = () => {
+    const markerDelta = cdb.db.prepare('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down FROM traffic_usage WHERE source=?').get(markerSource);
+    cdb.db.prepare('UPDATE users SET used_upload=MAX(0, used_upload-?), used_download=MAX(0, used_download-?) WHERE id=?')
+      .run(Number(markerDelta.up), Number(markerDelta.down), user.id);
     cdb.db.prepare('DELETE FROM traffic_usage WHERE source=?').run(markerSource);
     cdb.db.prepare('DELETE FROM devices WHERE id=?').run(deviceId);
     for (const row of cdb.db.prepare('SELECT id FROM api_tokens').all()) {
@@ -117,7 +120,8 @@ async function main() {
   check('metrics up/down bitrate is measured over a real window',
     metrics.data.up_bps > 0 && metrics.data.down_bps > 0 && metrics.data.rate_window_ms === 6000,
     `up=${metrics.data.up_bps} down=${metrics.data.down_bps}`);
-  check('metrics rate source is recorded traffic', metrics.data.rate_source === 'traffic_usage+ws-live');
+  check('metrics rate source is recorded traffic only (no double count with live bytes)',
+    metrics.data.rate_source === 'traffic_usage');
   check('metrics report active only after real traffic', metrics.data.active === true && !!metrics.data.last_traffic_at);
   check('metrics include real session history array', Array.isArray(metrics.data.sessions));
   check('metrics disclose what the server cannot measure',

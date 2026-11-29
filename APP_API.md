@@ -114,7 +114,7 @@ Trả cấu hình để app tạo NetworkExtension. Ví dụ rút gọn:
   "used_upload": 1234, "used_download": 5678, "used_bytes": 6912,
   "overhead_bytes": 96, "quota_bytes": 1073741824, "remaining_bytes": 1073773312,
   "up_bps": 683, "down_bps": 1365, "total_bps": 2048,
-  "rate_window_ms": 6000, "rate_source": "traffic_usage+ws-live", "live_up_bps": 0, "live_down_bps": 0,
+  "rate_window_ms": 6000, "rate_source": "traffic_usage", "live_up_bps": 0, "live_down_bps": 0,
   "sessions": [ { "id": 1, "started_at": "...", "upload_bytes": ..., "status": "..." } ],
   "speedtests": [ ... ],
   "server": { "api_latency_ms": 1.23, "reachable": true, "mode": "tcp" },
@@ -126,14 +126,17 @@ Trả cấu hình để app tạo NetworkExtension. Ví dụ rút gọn:
 
 | Trường | Nguồn thật | Ghi chú |
 |---|---|---|
-| `used_upload`, `used_download`, `used_bytes` | `SUM(traffic_usage)` | **Được quy đổi quota**, trung hòa với app. |
+| `used_upload`, `used_download`, `used_bytes` | Bộ đếm `users.used_upload/used_download` | **Được quy đổi quota**, luôn `Upload + Download`. Cùng nguồn với dashboard và worker giới hạn quota. |
 | `overhead_bytes` | VLESS header được đếm riêng | Không tính vào byte người dùng. |
-| `up_bps`, `down_bps`, `total_bps` | `traffic_usage` trong cửa sổ 6 giây | Không giả lập, cập nhật mỗi ~2s (chu kỳ flush). |
+| `up_bps`, `down_bps`, `total_bps` | `traffic_usage` trong cửa sổ 6 giây | Không giả lập, cập nhật mỗi ~2s (chu kỳ flush). Là **byte/giây**, không phải bit/giây. |
+| `up_bytes_per_sec`, `down_bytes_per_sec` | Như trên | Tên rõ nghĩa của `*_bps` (giữ lại để tương thích API cũ). |
 | `active` | Có traffic trong **60s gần nhất** | Không phải "đã bấm Connect". |
 | `tunnel_open` | WebSocket đang mở | Với public TCP luôn `false`; dùng `active` để hiển thị. |
 | `last_traffic_at` | `last_seen`/WS traffic gần nhất | `null` nếu chưa từng có traffic. |
 | `sessions` | `connection_sessions` | Lịch sử phiên có bytes thật. |
 | `server.api_latency_ms` | Trung bình `onResponse` 200 request gần nhất | Chỉ đo API, không đo băng thông VPN. |
+
+> `GET /api/admin/ledger` (admin) đối soát bộ đếm quota với tổng `traffic_usage`. Chênh lệch (>0) được báo cáo, không tự sửa hay reset dữ liệu.
 
 **Server KHÔNG thể đo được** (đừng hiển thị như thể có): CPU/RAM của tiến trình tunnel trên iOS, packet loss/retransmit của NetworkExtension, hóa đơn của Viettel/TikTok, "đã reconnect thành công" nếu chưa có byte nào đi qua. Các giá trị đó phải lấy từ `TunnelMetrics` trên device hoặc ghi rõ là không có sẵn.
 

@@ -1,0 +1,194 @@
+[
+  {
+    "name": "active friend accounts exist",
+    "ok": true
+  },
+  {
+    "name": "IPv4 VLESS header bytes are exact",
+    "ok": true
+  },
+  {
+    "name": "IPv4 destination parsed from command/port/atype/address",
+    "ok": true
+  },
+  {
+    "name": "domain VLESS header bytes are exact",
+    "ok": true
+  },
+  {
+    "name": "domain destination parsed",
+    "ok": true
+  },
+  {
+    "name": "UDP commands are billable too",
+    "ok": true
+  },
+  {
+    "name": "incomplete VLESS header returns null (wait for more bytes)",
+    "ok": true
+  },
+  {
+    "name": "destination helper matches parser",
+    "ok": true
+  },
+  {
+    "name": "all concurrent writers exited cleanly",
+    "ok": true
+  },
+  {
+    "name": "concurrent traffic deltas are not lost",
+    "ok": true
+  },
+  {
+    "name": "total is exactly upload + download",
+    "ok": true
+  },
+  {
+    "name": "account totals stay consistent with upload + download",
+    "ok": true
+  },
+  {
+    "name": "dashboard refresh during traffic never resets or double-counts",
+    "ok": true
+  },
+  {
+    "name": "admin session created for realtime tests",
+    "ok": true
+  },
+  {
+    "name": "two different friend accounts have independent dashboard sessions",
+    "ok": true
+  },
+  {
+    "name": "friend live endpoint returns a fresh timestamp",
+    "ok": true
+  },
+  {
+    "name": "live data exposes availability flags instead of silent zeros",
+    "ok": true
+  },
+  {
+    "name": "live totals equal upload + download",
+    "ok": true
+  },
+  {
+    "name": "explicit byte-rate aliases are present",
+    "ok": true
+  },
+  {
+    "name": "admin monitor endpoint has a timestamp",
+    "ok": true
+  },
+  {
+    "name": "admin monitor exposes monotonic observed totals",
+    "ok": true
+  },
+  {
+    "name": "admin monitor exposes open connections and friend count",
+    "ok": true
+  },
+  {
+    "name": "read-only ledger endpoint reports, never resets",
+    "ok": true
+  },
+  {
+    "name": "friend SSE delivers a real update with timestamp",
+    "ok": true
+  },
+  {
+    "name": "friend SSE reconnects after disconnect without stuck state",
+    "ok": true
+  },
+  {
+    "name": "admin SSE delivers server data with rates_available",
+    "ok": true
+  },
+  {
+    "name": "friend live payload rate source is explicitly labelled",
+    "ok": true
+  },
+  {
+    "name": "[account 1] Gaming server_name comes from metadata",
+    "ok": true
+  },
+  {
+    "name": "[account 1] Gaming URI fragment is \"Gaming\", not username",
+    "ok": true
+  },
+  {
+    "name": "[account 1] Gaming node name is not the account display name",
+    "ok": true
+  },
+  {
+    "name": "[account 1] owner_id is present but never used as display name",
+    "ok": true
+  },
+  {
+    "name": "[account 1] app config can request the Gaming node by server_type",
+    "ok": true
+  },
+  {
+    "name": "[account 2] Gaming server_name comes from metadata",
+    "ok": true
+  },
+  {
+    "name": "[account 2] Gaming URI fragment is \"Gaming\", not username",
+    "ok": true
+  },
+  {
+    "name": "[account 2] Gaming node name is not the account display name",
+    "ok": true
+  },
+  {
+    "name": "[account 2] owner_id is present but never used as display name",
+    "ok": true
+  },
+  {
+    "name": "[account 2] app config can request the Gaming node by server_type",
+    "ok": true
+  },
+  {
+    "name": "default app config keeps the legacy account label (no API break)",
+    "ok": true
+  },
+  {
+    "name": "API24 DNS failure is classified as dns error",
+    "ok": true
+  },
+  {
+    "name": "API24 unavailable latencies are null (not 0)",
+    "ok": true
+  },
+  {
+    "name": "API24 failure is separately categorised (dns/tcp/tls/http)",
+    "ok": true
+  },
+  {
+    "name": "API24 benchmark endpoint is gated off by default (no live probe)",
+    "ok": true
+  },
+  {
+    "name": "API24 benchmark gate did not change research config",
+    "ok": true
+  },
+  {
+    "name": "data survives a fresh process (simulated restart)",
+    "ok": true
+  },
+  {
+    "name": "frontend closes failed SSE before starting fallback poll",
+    "ok": true
+  },
+  {
+    "name": "frontend has backoff and stale detection",
+    "ok": true
+  },
+  {
+    "name": "frontend renders server metadata name, not account name",
+    "ok": true
+  },
+  {
+    "name": "no fake animation in live charts",
+    "ok": true
+  }
+]

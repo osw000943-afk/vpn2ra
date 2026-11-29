@@ -43,12 +43,22 @@ async function api(path, opts = {}, refreshed = false) {
 }
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function gb(n) { return (Number(n || 0) / 1e9).toFixed(2) + ' GB'; }
+function fmtClock(ts) {
+  const d = new Date(ts);
+  return Number.isFinite(d.getTime()) ? d.toLocaleTimeString('vi-VN', { hour12: false }) : '';
+}
+function bytesText(n, available) { return available === false ? '—' : gb(n); }
+function rateText(n, available, unavailable) {
+  if (available === false) return unavailable || '—';
+  return speedText(n);
+}
 function speedText(n) {
   let v = Number(n || 0);
   if (v <= 0) return '0 B/s';
+  // Decimal SI, consistent with gb() (1e9) and the MB charts (/1e6).
   const units = ['B/s', 'KB/s', 'MB/s', 'GB/s'];
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
   return v.toFixed(v >= 100 ? 0 : 1) + ' ' + units[i];
 }
 function mbpsText(n) { return Number(n || 0).toFixed(n >= 100 ? 0 : 1); }
@@ -59,7 +69,7 @@ function randomId() {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
-const CLIENT_VERSION = '2.3.0';
+const CLIENT_VERSION = '2.3.1';
 function deviceId() {
   let id = localStorage.getItem('tiktunnel_device_id');
   if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
@@ -227,7 +237,7 @@ function mount(title, builders, initial) {
   async function show(name) {
     if (panelCleanup) { panelCleanup(); panelCleanup = null; }
     const chip = document.getElementById('live-chip');
-    if (chip) { chip.classList.remove('off'); chip.textContent = 'LIVE'; }
+    if (chip) { chip.classList.remove('off'); chip.textContent = '—'; chip.title = ''; delete chip.dataset.lastUpdate; }
     const titleEl = document.getElementById('page-title');
     if (titleEl) titleEl.textContent = tabLabel(name);
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
@@ -333,24 +343,84 @@ function setLiveChip(ok, text) {
   chip.textContent = text || (ok ? 'LIVE' : 'OFFLINE');
 }
 function streamOrFallback(url, onUpdate, intervalMs = 2000, fallbackUrl = null) {
-  let es = null, poll = null;
+  let es = null, pollTimer = null, stopped = false;
+  let failures = 0, pollSuccesses = 0, lastUpdateMs = 0;
   const pollPath = fallbackUrl || url.replace('/stream', '/live');
-  const startPoll = () => {
-    if (poll) return;
-    setLiveChip(false, 'POLLING');
-    poll = setInterval(async () => {
-      try { onUpdate(await api(pollPath), true); setLiveChip(false, 'POLLING'); } catch {}
-    }, intervalMs);
+  const markUpdate = (ts) => {
+    lastUpdateMs = Date.now();
+    const chip = document.getElementById('live-chip');
+    if (chip) {
+      chip.dataset.lastUpdate = ts || new Date(lastUpdateMs).toISOString();
+      const shown = fmtClock(chip.dataset.lastUpdate);
+      chip.title = shown ? `Cập nhật lúc ${shown}` : '';
+      chip.classList.remove('off');
+    }
   };
-  try {
-    es = new EventSource(url, { withCredentials: true });
-    es.addEventListener('update', (e) => {
-      try { const d = JSON.parse(e.data); setLiveChip(true); onUpdate(d, false); } catch {}
-    });
-    es.addEventListener('gone', () => { setLiveChip(false, 'GONE'); sessionStorage.clear(); location.href = '/'; });
-    es.onerror = () => { setLiveChip(false, 'RETRY'); startPoll(); };
-  } catch { startPoll(); }
-  return () => { try { es?.close(); } catch {} if (poll) clearInterval(poll); };
+  const stopPoll = () => { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } };
+  const connect = () => {
+    if (stopped || es) return;
+    try {
+      es = new EventSource(url, { withCredentials: true });
+      es.addEventListener('update', (e) => {
+        try {
+          const d = JSON.parse(e.data);
+          failures = 0; pollSuccesses = 0;
+          stopPoll();
+          setLiveChip(true);
+          markUpdate(d.ts);
+          onUpdate(d, false, intervalMs, d.ts);
+        } catch {}
+      });
+      es.addEventListener('gone', () => { setLiveChip(false, 'GONE'); sessionStorage.clear(); location.href = '/'; });
+      es.onerror = () => {
+        // Close the failed stream first. Leaving it open made the browser
+        // reconnect (retry:3000) while the fallback poll kept running — two
+        // loops drove the same UI and fought over the live chip.
+        try { es?.close(); } catch {}
+        es = null;
+        failures++;
+        setLiveChip(false, failures > 1 ? `RETRY ${failures}` : 'RETRY');
+        startPoll();
+      };
+    } catch { startPoll(); }
+  };
+  const startPoll = () => {
+    if (pollTimer || stopped) return;
+    setLiveChip(false, 'POLLING');
+    const tick = async () => {
+      if (stopped) return;
+      try {
+        const d = await api(pollPath);
+        failures = 0;
+        pollSuccesses++;
+        markUpdate(d.ts);
+        onUpdate(d, true, intervalMs, d.ts);
+        if (!es) setLiveChip(false, 'POLLING');
+        if (!es && pollSuccesses >= 4) { stopPoll(); pollSuccesses = 0; connect(); return; }
+      } catch {
+        failures++;
+        if (!es) setLiveChip(false, `RETRY ${failures}`);
+      }
+      if (!stopped) pollTimer = setTimeout(tick, Math.min(intervalMs * (2 ** Math.min(failures, 4)), 30000));
+    };
+    pollTimer = setTimeout(tick, Math.min(intervalMs * Math.min(2 ** Math.min(failures, 3), 8), 8000));
+  };
+  const staleTimer = setInterval(() => {
+    if (stopped || !lastUpdateMs) return;
+    const chip = document.getElementById('live-chip');
+    if (chip && Date.now() - lastUpdateMs > Math.max(6000, intervalMs * 3)) {
+      chip.classList.add('off');
+      chip.textContent = 'STALE';
+    }
+  }, intervalMs);
+  connect();
+  return () => {
+    stopped = true;
+    stopPoll();
+    clearInterval(staleTimer);
+    try { es?.close(); } catch {}
+    es = null;
+  };
 }
 
 function mfaSettingsHtml(enabled) {
@@ -431,17 +501,18 @@ async function friendView() {
   async function overview() {
     const [u, l] = await Promise.all([api('/api/friend/me'), api('/api/friend/live')]);
     const q = Number(u.user.quota_bytes || 0);
-    const pct = q > 0 ? Math.min(100, l.used_bytes / q * 100) : 0;
+    const available = l.data_available !== false;
+    const pct = available && q > 0 ? Math.min(100, Number(l.used_bytes || 0) / q * 100) : 0;
     return { html: `<div class="card hero"><div><span class="sub">Xin chào,</span><h2>${esc(u.user.display_name)}</h2>
       <p class="sub">${u.user.enabled && !u.user.exhausted ? 'Tài khoản hoạt động' : 'Tài khoản tạm ngưng'}</p></div>
       <span class="pill ${l.active ? 'ok' : l.tunnel_open ? 'warn' : ''}" id="ov-status">${l.active ? 'Đang truyền dữ liệu' : l.tunnel_open ? 'Đã mở tunnel, chưa có traffic' : 'Không có lưu lượng VPN'}</span></div>
       <div class="card"><div class="live-head"><h2>Dung lượng</h2><span class="sub" id="ov-quota-label">${q > 0 ? 'Có giới hạn' : 'Không giới hạn'}</span></div>
-      <div class="quota-line"><span>Đã dùng <b id="ov-used">${gb(l.used_bytes)}</b></span><span class="sub">/ <span id="ov-quota-total">${q > 0 ? gb(q) : '∞'}</span></span></div>
+      <div class="quota-line"><span>Đã dùng <b id="ov-used">${bytesText(l.used_bytes, available)}</b></span><span class="sub">/ <span id="ov-quota-total">${q > 0 ? gb(q) : '∞'}</span></span></div>
       <div class="progress"><div class="progress-fill ${pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : ''}" id="ov-fill" style="width:${pct}%"></div></div>
-      <div class="live-grid"><div class="live-item"><span>Còn lại</span><b id="ov-remaining">${q > 0 ? gb(l.remaining_bytes) : '∞'}</b></div>
-      <div class="live-item"><span>Tải ↓</span><b id="ov-down">${speedText(l.down_bps)}</b></div>
-      <div class="live-item"><span>Gửi ↑</span><b id="ov-up">${speedText(l.up_bps)}</b></div></div></div>
-      <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ trực tiếp</h2>
+      <div class="live-grid"><div class="live-item"><span>Còn lại</span><b id="ov-remaining">${!available ? '—' : q > 0 ? gb(l.remaining_bytes) : '∞'}</b></div>
+      <div class="live-item"><span>Tải ↓</span><b id="ov-down">${rateText(l.down_bps, l.rate_available !== false)}</b></div>
+      <div class="live-item"><span>Gửi ↑</span><b id="ov-up">${rateText(l.up_bps, l.rate_available !== false)}</b></div></div></div>
+      <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ trực tiếp</h2><span class="sub" id="ov-updated">Cập nhật —</span>
         <div class="chart-legend"><span><i class="legend-dot" style="background:#4f8cff"></i>Download</span><span><i class="legend-dot" style="background:#35d399"></i>Upload</span></div></div>
       <canvas id="live-speed-chart" height="130"></canvas>
       <p class="sub">Cập nhật mỗi giây từ lưu lượng VPN thực trên máy chủ. Không phải tốc độ đo ngẫu nhiên hay tốc độ VPS.</p></div>
@@ -451,26 +522,31 @@ async function friendView() {
       <div class="stat"><span>Download</span><b>${gb(u.user.used_download)}</b></div></div>`,
       after: () => {
         const chart = liveChart('live-speed-chart');
-        const apply = (d, fallback) => {
+        const apply = (d, fallback, intervalMs, ts) => {
           const l = fallback ? d : d.live;
           if (!l) return;
+          const available = l.data_available !== false;
           const quota = Number((fallback ? d.quota_bytes : d.account?.quota_bytes) || q || 0);
-          const p = quota > 0 ? Math.min(100, l.used_bytes / quota * 100) : 0;
+          const used = Number(l.used_bytes || 0);
+          const p = available && quota > 0 ? Math.min(100, used / quota * 100) : 0;
           const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-          set('ov-used', gb(l.used_bytes));
-          set('ov-down', speedText(l.down_bps));
-          set('ov-up', speedText(l.up_bps));
-          set('ov-remaining', quota > 0 ? gb(l.remaining_bytes) : '∞');
+          set('ov-used', bytesText(l.used_bytes, available));
+          set('ov-down', rateText(l.down_bps, l.rate_available !== false));
+          set('ov-up', rateText(l.up_bps, l.rate_available !== false));
+          set('ov-remaining', !available ? '—' : quota > 0 ? gb(l.remaining_bytes) : '∞');
           set('ov-quota-total', quota > 0 ? gb(quota) : '∞');
           set('ov-quota-label', quota > 0 ? 'Có giới hạn' : 'Không giới hạn');
+          set('ov-updated', 'Cập nhật ' + (ts ? fmtClock(ts) : '—'));
           const fill = document.getElementById('ov-fill');
           if (fill) { fill.style.width = p + '%'; fill.className = 'progress-fill' + (p >= 90 ? ' danger' : p >= 75 ? ' warn' : ''); }
           const st = document.getElementById('ov-status');
           if (st) {
-            st.textContent = l.active ? 'Đang truyền dữ liệu' : l.tunnel_open ? 'Đã mở tunnel, chưa có traffic' : 'Không có lưu lượng VPN';
-            st.className = 'pill ' + (l.active ? 'ok' : l.tunnel_open ? 'warn' : '');
+            st.textContent = !available ? 'Không có dữ liệu đo lường'
+              : l.active ? 'Đang truyền dữ liệu' : l.tunnel_open ? 'Đã mở tunnel, chưa có traffic' : 'Không có lưu lượng VPN';
+            st.className = 'pill ' + (!available ? 'warn' : l.active ? 'ok' : l.tunnel_open ? 'warn' : '');
           }
-          pushLiveChart(chart, [l.down_bps / 1e6, l.up_bps / 1e6]);
+          pushLiveChart(chart, [Number(l.down_bps || 0) / 1e6, Number(l.up_bps || 0) / 1e6], 45,
+            ts ? fmtClock(ts) : '');
         };
         panelCleanup = streamOrFallback('/api/friend/stream', apply, 2000);
       } };
@@ -481,16 +557,19 @@ async function friendView() {
     const pts = [...h.tests].reverse();
     const t = s.totals || { up: 0, down: 0, overhead: 0, total: 0 };
     const srcRows = (s.by_source || []).map(x => `<tr><td class="mono">${esc(x.source)}</td><td>${gb(x.up)}</td><td>${gb(x.down)}</td><td>${gb(x.overhead || 0)}</td></tr>`).join('');
-    return { html: `<div class="card"><h2>Dung lượng thực đo (30 ngày)</h2>
+    const accountTotal = Number(s.used_upload || 0) + Number(s.used_download || 0);
+    const drift = Number(s.ledger?.account_total || accountTotal) - Number(s.ledger?.measured_all_time?.total || 0);
+    return { html: `<div class="card"><h2>Dung lượng thực đo</h2>
       <div class="live-grid six">
-        <div class="live-item"><span>Tổng</span><b>${gb(t.total)}</b></div>
-        <div class="live-item"><span>Upload</span><b>${gb(t.up)}</b></div>
-        <div class="live-item"><span>Download</span><b>${gb(t.down)}</b></div>
-        <div class="live-item"><span>Overhead tunnel</span><b>${gb(t.overhead)}</b></div>
-        <div class="live-item"><span>Phiên gần nhất</span><b>${(s.sessions || []).length}</b></div>
+        <div class="live-item"><span>Đã dùng (quota)</span><b>${gb(accountTotal)}</b></div>
+        <div class="live-item"><span>Tổng 30 ngày</span><b>${gb(t.total)}</b></div>
+        <div class="live-item"><span>Upload 30 ngày</span><b>${gb(t.up)}</b></div>
+        <div class="live-item"><span>Download 30 ngày</span><b>${gb(t.down)}</b></div>
+        <div class="live-item"><span>Overhead 30 ngày</span><b>${bytesText(t.overhead, s.ledger ? true : false)}</b></div>
         <div class="live-item"><span>Quota</span><b>${Number(s.quota_bytes || 0) > 0 ? gb(s.quota_bytes) : '∞'}</b></div>
       </div>
-      <p class="sub">${esc(s.scope || '')}. Đây là byte quan sát tại VPN interface, không phải hoá đơn Viettel.</p>
+      <p class="sub">${esc(s.scope || '')}. Đã dùng (quota) = Upload + Download thực đo, là số mà hệ thống giới hạn dùng. Các số "30 ngày" chỉ tính trong cửa sổ đã chọn. Đây là byte quan sát tại VPN interface, không phải hoá đơn Viettel.</p>
+      ${drift > 0 ? `<p class="sub warn-note">Chênh đối soát ${gb(drift)} giữa bộ đếm quota và bản ghi lịch sử (${(s.sessions || []).length} phiên gần đây). Số liệu hiển thị lấy bộ đếm quota; không tự sửa dữ liệu lịch sử.</p>` : ''}
       ${srcRows ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>Nguồn</th><th>Upload</th><th>Download</th><th>Overhead</th></tr></thead><tbody>${srcRows}</tbody></table></div>` : ''}
       <p class="sub">Data qua tunnel và direct được tách theo nguồn ở trên; direct không đi qua VPN không được tính vào quota.</p></div>
       <div class="card"><h2>Lưu lượng theo thời gian</h2>
@@ -792,12 +871,12 @@ async function friendView() {
     if (!d.ok) return { html: errorState(d.error || 'Không lấy được danh sách server') };
     const ec = d.endpoint_check;
     const cards = d.servers.map((s, i) => `<div class="card" style="border-color:${s.kind === 'gaming' ? 'var(--accent2)' : 'var(--line)'}">
-      <div class="live-head"><h2>${esc(s.name)} <span class="pill ${s.kind === 'gaming' ? 'warn' : 'ok'}">${esc(s.kind === 'gaming' ? 'GAMING' : 'MAIN')}</span></h2>
+      <div class="live-head"><h2>${esc(s.server_name || s.name)} <span class="pill ${s.kind === 'gaming' ? 'warn' : 'ok'}">${esc(s.kind === 'gaming' ? 'GAMING' : 'MAIN')}</span></h2>
         <span class="pill ${s.ready ? 'ok' : 'warn'}">${s.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</span></div>
       <p class="sub">${esc(s.label)} · ${esc((s.meta?.stability || s.meta?.honesty || '').slice(0, 140))}</p>
       <div class="mono" style="margin-top:8px">${esc(s.uri || '')}</div>
       <div class="row" style="margin-top:12px">
-        <button data-srv-add="${i}" ${s.ready ? '' : 'disabled'}>Add ${esc(s.name)}</button>
+        <button data-srv-add="${i}" ${s.ready ? '' : 'disabled'}>Add ${esc(s.server_name || s.name)}</button>
         <button class="ghost" data-srv-profile="${i}" ${s.profile ? '' : 'disabled'}>Tải profile</button>
         <button class="ghost" data-srv-copy="${i}" ${s.uri ? '' : 'disabled'}>Copy URI</button>
         ${s.uri_ip ? `<button class="ghost" data-srv-ip="${i}">Dùng IP (tránh lỗi DNS/iPhone)</button>` : ''}
@@ -820,21 +899,21 @@ async function friendView() {
         document.querySelectorAll('[data-srv-add]').forEach(b => b.onclick = () => {
           const s = d.servers[Number(b.dataset.srvAdd)];
           if (!s?.link) { toast('Server chưa sẵn sàng'); return; }
-          openDeepLink(s.link); toast(`Đang mở Shadowrocket để thêm ${s.name}`);
+          openDeepLink(s.link); toast(`Đang mở Shadowrocket để thêm ${s.server_name || s.name}`);
         });
         document.querySelectorAll('[data-srv-profile]').forEach(b => b.onclick = () => {
           const s = d.servers[Number(b.dataset.srvProfile)];
           if (!s?.profile) return;
           const blob = new Blob([JSON.stringify(s.profile, null, 2)], { type: 'application/json' });
           const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob); a.download = `tiktunnel-${s.name}.json`; a.click();
+          a.href = URL.createObjectURL(blob); a.download = `tiktunnel-${s.server_type || s.name}.json`; a.click();
           setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         });
         document.querySelectorAll('[data-srv-copy]').forEach(b => b.onclick = () => copy(d.servers[Number(b.dataset.srvCopy)]?.uri || ''));
         document.querySelectorAll('[data-srv-ip]').forEach(b => b.onclick = () => {
           const s = d.servers[Number(b.dataset.srvIp)];
           if (!s?.link_ip) { toast('Không phân giải được IPv4 công khai'); return; }
-          openDeepLink(s.link_ip); toast(`Đang mở Shadowrocket để thêm ${s.name} bằng IP`);
+          openDeepLink(s.link_ip); toast(`Đang mở Shadowrocket để thêm ${s.server_name || s.name} bằng IP`);
         });
         const smartJson = d.smart?.ready ? JSON.stringify(d.smart.profile, null, 2) : '';
         if (smartJson) {
@@ -1114,33 +1193,36 @@ async function adminView() {
       <div class="live-item"><span>API latency</span><b id="mon-lat">${m.api_latency_ms} ms</b></div><div class="live-item"><span>sing-box</span><b id="mon-sb">${m.sing_box ? 'up' : 'down'}</b></div>
       <div class="live-item"><span>Open sessions</span><b id="mon-sess">—</b></div><div class="live-item"><span>Friends</span><b id="mon-friends">—</b></div>
       <div class="live-item"><span>WS active</span><b id="mon-ws">${m.ws?.active_connections ?? 0}</b></div></div></div>
-      <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ máy chủ</h2>
+      <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ máy chủ</h2><span class="sub" id="mon-updated">Cập nhật —</span>
         <div class="chart-legend"><span><i class="legend-dot" style="background:#4f8cff"></i>Download</span><span><i class="legend-dot" style="background:#35d399"></i>Upload</span></div></div>
       <canvas id="monitor-speed-chart" height="130"></canvas>
-      <p class="sub">Tốc độ được tính từ byte thực đi qua sing-box giữa các lần cập nhật (mỗi 2 giây), không phải số giả lập.</p></div>`,
+      <p class="sub">Tốc độ tính từ tổng byte thực đo trên máy chủ (traffic_usage) theo thời gian cập nhật, không phải số giả lập. Dùng tổng tích luỹ nên đóng kết nối không làm số liệu tụt lại.</p></div>`,
       after: () => {
         const chart = liveChart('monitor-speed-chart', [
           { label: 'Download', color: '#4f8cff' }, { label: 'Upload', color: '#35d399' }
         ]);
-        let lastDown = Number(m.ws?.bytes?.down || 0);
-        let lastUp = Number(m.ws?.bytes?.up || 0);
+        let lastDown = Number(m.observed_total_bytes?.down || 0);
+        let lastUp = Number(m.observed_total_bytes?.up || 0);
         const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-        const apply = (d, fallback) => {
+        const apply = (d, fallback, intervalMs, ts) => {
           const s = fallback ? d : d.server;
           if (!s) return;
-          const b = s.ws?.bytes || {};
-          const down = Math.max(0, (Number(b.down || 0) - lastDown) * 8 / (fallback ? 5 : 2) / 1e6);
-          const up = Math.max(0, (Number(b.up || 0) - lastUp) * 8 / (fallback ? 5 : 2) / 1e6);
-          lastDown = Number(b.down || 0); lastUp = Number(b.up || 0);
-          set('mon-cpu', s.cpu_pct + '%');
+          const totals = s.observed_total_bytes || {};
+          const secs = Math.max(0.1, Number(intervalMs || 2000) / 1000);
+          const down = Math.max(0, (Number(totals.down || 0) - lastDown) * 8 / secs / 1e6);
+          const up = Math.max(0, (Number(totals.up || 0) - lastUp) * 8 / secs / 1e6);
+          lastDown = Number(totals.down || 0); lastUp = Number(totals.up || 0);
+          set('mon-cpu', s.rates_available === false ? '—' : s.cpu_pct + '%');
           set('mon-ram', (Number(s.ram_used_kb || 0) / 1048576).toFixed(2) + ' GB');
           set('mon-disk', gb(s.disk_free));
           set('mon-up', Math.floor(Number(s.uptime_s || 0) / 60) + ' min');
-          set('mon-lat', s.api_latency_ms + ' ms');
-          set('mon-sb', (fallback ? d.sing_box : d.sing_box) ? 'up' : 'down');
+          set('mon-lat', Number(s.api_latency_ms) > 0 ? s.api_latency_ms + ' ms' : '—');
+          set('mon-sb', d.sing_box ? 'up' : 'down');
           set('mon-ws', String(s.ws?.active_connections ?? 0));
-          if (!fallback) { set('mon-sess', String(d.open_connections)); set('mon-friends', String(d.friends)); }
-          pushLiveChart(chart, [down, up]);
+          set('mon-sess', String(d.open_connections ?? '—'));
+          set('mon-friends', String(d.friends ?? '—'));
+          set('mon-updated', 'Cập nhật ' + (ts ? fmtClock(ts) : '—'));
+          pushLiveChart(chart, [down, up], 45, ts ? fmtClock(ts) : '');
         };
         panelCleanup = streamOrFallback('/api/admin/stream', apply, 2000, '/api/monitor/server');
       } };

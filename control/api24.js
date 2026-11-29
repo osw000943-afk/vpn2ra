@@ -442,6 +442,122 @@ async function research(config = getConfig()) {
   return result;
 }
 
+function stats(values) {
+  const v = values.filter((x) => Number.isFinite(x) && x >= 0).sort((a, b) => a - b);
+  if (!v.length) return { samples: 0, min: null, median: null, avg: null, p90: null, max: null };
+  const sum = v.reduce((a, b) => a + b, 0);
+  return {
+    samples: v.length,
+    min: +v[0].toFixed(2),
+    median: +v[Math.floor(v.length / 2)].toFixed(2),
+    avg: +(sum / v.length).toFixed(2),
+    p90: +v[Math.min(v.length - 1, Math.ceil(v.length * 0.9) - 1)].toFixed(2),
+    max: +v[v.length - 1].toFixed(2)
+  };
+}
+
+function errorKind(e) {
+  const s = String(e || '').toLowerCase();
+  if (/enotfound|eai_again|dns/.test(s)) return 'dns';
+  if (/cert|tls|ssl|wrong version|handshake/.test(s)) return 'tls';
+  if (/econnrefused|econnreset|etimedout|timeout|tcp_unavailable/.test(s)) return 'tcp';
+  if (/http|socket hang up|404/.test(s)) return 'http';
+  return 'other';
+}
+
+function errorCounts(list) {
+  const out = {};
+  for (const e of list) { const k = errorKind(e); out[k] = (out[k] || 0) + 1; }
+  return out;
+}
+
+// Repeated-trial benchmark. Reuses the same bounded, honest probes as
+// research(); it does not add a new transport or forward any VPN traffic.
+async function benchTarget(config = getConfig(), { trials = 5, requestPath = '/', writeReport = true } = {}) {
+  const cfg = normalizeConfig(config);
+  const n = Math.max(1, Math.min(10, Math.floor(Number(trials) || 5)));
+  const host = cfg.host, port = cfg.port, timeout = cfg.timeout_ms;
+  const started = Date.now();
+  const dnsMs = [], dnsOk = [], dnsErr = [];
+  const tcpMs = [], tcpOk = [], tcpErr = [];
+  const tlsMs = [], tlsOk = [], tlsErr = [];
+  const httpMs = [], httpOk = [], httpErr = [], statusCodes = {};
+  let lastDns = null, lastTls = null;
+
+  for (let i = 0; i < n; i++) {
+    const t0 = process.hrtime.bigint();
+    try {
+      const d = await withTimeout(dnsLookup(host, timeout), timeout, 'dns_lookup');
+      dnsMs.push(Number(process.hrtime.bigint() - t0) / 1e6);
+      lastDns = d;
+      dnsOk.push((d.a?.length || 0) > 0 || (d.aaaa?.length || 0) > 0);
+      if (!dnsOk[dnsOk.length - 1]) dnsErr.push('dns_no_answer');
+      for (const [k, v] of Object.entries(d.errors || {})) if (v) dnsErr.push(`dns:${k}:${v}`);
+    } catch (e) { dnsOk.push(false); dnsErr.push(e.message); }
+
+    const t1 = process.hrtime.bigint();
+    const tcp = await tcpProbe(host, port, timeout);
+    if (tcp.ok) { tcpMs.push(tcp.ms); tcpOk.push(true); } else { tcpOk.push(false); tcpErr.push(tcp.error || 'tcp_failed'); }
+
+    if (!tcp.ok) { tlsOk.push(false); tlsErr.push('tcp_unavailable'); httpOk.push(false); httpErr.push('tcp_unavailable'); continue; }
+
+    const t2 = process.hrtime.bigint();
+    const tls = await tlsHandshake(host, port, timeout);
+    if (tls.ok) { tlsMs.push(tls.ms); tlsOk.push(true); lastTls = tls; } else { tlsOk.push(false); tlsErr.push(tls.error || 'tls_failed'); }
+
+    const h = await http1Probe(host, port, requestPath, timeout);
+    if (h.status) {
+      httpMs.push(h.ms ?? Number(process.hrtime.bigint() - t2) / 1e6);
+      httpOk.push(true);
+      const key = String(h.status);
+      statusCodes[key] = (statusCodes[key] || 0) + 1;
+    } else { httpOk.push(false); httpErr.push(h.error || 'http_failed'); }
+  }
+
+  const pct = (arr) => arr.length ? +(arr.filter(Boolean).length / arr.length * 100).toFixed(1) : 0;
+  const result = {
+    branch: BRANCH,
+    kind: 'api24_bench',
+    measured_at: new Date().toISOString(),
+    duration_ms: Date.now() - started,
+    config: { host, port, timeout_ms: timeout, trials: n, path: requestPath },
+    dns: { success_pct: pct(dnsOk), latency_ms: stats(dnsMs), errors: errorCounts(dnsErr),
+      answers: lastDns ? { a: lastDns.a, aaaa: lastDns.aaaa, cname: lastDns.cname } : null },
+    tcp: { success_pct: pct(tcpOk), connect_ms: stats(tcpMs), errors: errorCounts(tcpErr) },
+    tls: { success_pct: pct(tlsOk), handshake_ms: stats(tlsMs), errors: errorCounts(tlsErr),
+      last: lastTls ? { protocol: lastTls.protocol, alpn: lastTls.alpn,
+        authorized: lastTls.authorized, cert: lastTls.cert } : null },
+    http1: { success_pct: pct(httpOk), response_ms: stats(httpMs), status_codes: statusCodes,
+      errors: errorCounts(httpErr) },
+    interpretation: {
+      note: 'Repeated measurements of one permitted hostname from this host. Latency is DNS lookup, TCP connect, TCP+TLS handshake and HTTP HEAD response time respectively.',
+      limitations: 'Server-side probes cannot prove carrier zero-rating, app classification or client-side routing. No application identity is spoofed.'
+    },
+    policy: 'Research only. No traffic forwarding, no authentication bypass, no billing evasion.'
+  };
+
+  if (writeReport) {
+    try {
+      const dir = path.join(cdb.ROOT, 'reports', 'runtime');
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, 'api24-benchmark.json');
+      fs.writeFileSync(file, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
+      fs.chmodSync(file, 0o600);
+    } catch (e) { result.report_write_error = e.message; }
+  }
+  return result;
+}
+
+function latestBench() {
+  const row = stmtRun();
+  if (!row) return null;
+  try { row.detail = JSON.parse(row.detail); } catch {}
+  return row;
+}
+function stmtRun() {
+  return cdb.db.prepare("SELECT * FROM research_runs WHERE branch=? AND kind='api24_bench' ORDER BY id DESC LIMIT 1").get(BRANCH);
+}
+
 function publicSummary(run) {
   if (!run) return null;
   return {
@@ -463,7 +579,14 @@ function publicSummary(run) {
     } : null,
     http1: run.detail?.http1 || null,
     http2: run.detail?.http2 || null,
-    websocket: run.detail?.websocket || null
+    websocket: run.detail?.websocket || null,
+    bench: run.detail?.kind === 'api24_bench' ? {
+      config: run.detail.config,
+      dns: run.detail.dns, tcp: run.detail.tcp,
+      tls: run.detail.tls && { success_pct: run.detail.tls.success_pct,
+        handshake_ms: run.detail.tls.handshake_ms, last: run.detail.tls.last },
+      http1: run.detail.http1
+    } : null
   };
 }
 
@@ -475,8 +598,11 @@ module.exports = {
   getConfig,
   setConfig,
   latestRun,
+  latestBench,
   publicSummary,
   research,
+  benchTarget,
+  stats,
   dnsLookup,
   tcpProbe,
   asnLookup,

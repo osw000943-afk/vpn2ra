@@ -1,0 +1,102 @@
+{
+  "branch": "api24",
+  "kind": "api24_bench",
+  "measured_at": "2026-11-29T15:00:38.305Z",
+  "duration_ms": 553,
+  "config": {
+    "host": "api24-normal-alisg.tiktokv.com",
+    "port": 443,
+    "timeout_ms": 8000,
+    "trials": 10,
+    "path": "/"
+  },
+  "dns": {
+    "success_pct": 100,
+    "latency_ms": {
+      "samples": 10,
+      "min": 1.13,
+      "median": 1.21,
+      "avg": 1.4,
+      "p90": 1.33,
+      "max": 3.18
+    },
+    "errors": {},
+    "answers": {
+      "a": [
+        "162.159.141.236",
+        "172.66.1.232"
+      ],
+      "aaaa": [
+        "2606:4700:7::1e4",
+        "2a06:98c1:58::1e4"
+      ],
+      "cname": [
+        "api24-normal-alisg.tiktokv.com.cdn.cloudflare.net"
+      ]
+    }
+  },
+  "tcp": {
+    "success_pct": 100,
+    "connect_ms": {
+      "samples": 10,
+      "min": 2.48,
+      "median": 2.87,
+      "avg": 3.42,
+      "p90": 3.16,
+      "max": 9.43
+    },
+    "errors": {}
+  },
+  "tls": {
+    "success_pct": 100,
+    "handshake_ms": {
+      "samples": 10,
+      "min": 10.18,
+      "median": 12.94,
+      "avg": 13.64,
+      "p90": 17.77,
+      "max": 20.75
+    },
+    "errors": {},
+    "last": {
+      "protocol": "TLSv1.3",
+      "alpn": "h2",
+      "authorized": true,
+      "cert": {
+        "subject": {
+          "CN": "*.tiktokv.com"
+        },
+        "issuer": {
+          "C": "US",
+          "O": "DigiCert Inc",
+          "OU": "www.digicert.com",
+          "CN": "RapidSSL TLS RSA CA G1"
+        },
+        "san": "DNS:*.tiktokv.com, DNS:tiktokv.com",
+        "valid_from": "May 20 00:00:00 2026 GMT",
+        "valid_to": "Dec  4 23:59:59 2026 GMT",
+        "fingerprint256": "B9:7F:CB:88:79:1B:7F:55:4D:E6:1F:50:B0:EE:B6:2C:CA:7C:75:FF:C5:58:59:12:4A:91:B3:2D:C2:21:0D:EE"
+      }
+    }
+  },
+  "http1": {
+    "success_pct": 100,
+    "response_ms": {
+      "samples": 10,
+      "min": 25.7,
+      "median": 36.51,
+      "avg": 36.41,
+      "p90": 42.55,
+      "max": 54.14
+    },
+    "status_codes": {
+      "404": 10
+    },
+    "errors": {}
+  },
+  "interpretation": {
+    "note": "Repeated measurements of one permitted hostname from this host. Latency is DNS lookup, TCP connect, TCP+TLS handshake and HTTP HEAD response time respectively.",
+    "limitations": "Server-side probes cannot prove carrier zero-rating, app classification or client-side routing. No application identity is spoofed."
+  },
+  "policy": "Research only. No traffic forwarding, no authentication bypass, no billing evasion."
+}

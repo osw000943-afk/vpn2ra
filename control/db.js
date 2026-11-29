@@ -583,6 +583,42 @@ function trafficTotals(userId, sinceIso = null) {
   return { up: Number(row.up), down: Number(row.down), overhead: Number(row.overhead), total: Number(row.up) + Number(row.down) };
 }
 
+// Server-wide monotonic totals. Used by the monitoring chart so a closing
+// connection cannot make the displayed counter shrink.
+function trafficTotalsAll() {
+  const row = stmt('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down, COALESCE(SUM(overhead_bytes),0) AS overhead FROM traffic_usage').get();
+  return { up: Number(row.up), down: Number(row.down), overhead: Number(row.overhead), total: Number(row.up) + Number(row.down) };
+}
+
+// Read-only accounting check: quota counters vs the traffic_usage ledger.
+// A positive drift means rows were removed or an old writer bypassed
+// recordTraffic(); it is reported, never silently rewritten.
+function ledgerStatus() {
+  const acc = stmt('SELECT COALESCE(SUM(used_upload),0) AS up, COALESCE(SUM(used_download),0) AS down FROM users').get();
+  const measured = trafficTotalsAll();
+  const account = { up: Number(acc.up), down: Number(acc.down), total: Number(acc.up) + Number(acc.down) };
+  return {
+    account, measured,
+    drift: {
+      up: Math.max(0, account.up - measured.up),
+      down: Math.max(0, account.down - measured.down),
+      total: Math.max(0, account.total - measured.total)
+    }
+  };
+}
+
+// ISO-8601 week key (Monday based). strftime('%Y-W%W') splits ISO weeks at New
+// Year, so bucketing is done in JS from daily rows instead.
+function isoWeekKey(day) {
+  const d = new Date(`${day}T00:00:00.000Z`);
+  if (!Number.isFinite(d.getTime())) return String(day);
+  const dow = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dow);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
 function trafficSummary(userId, { buckets = 30, sinceIso = null } = {}) {
   const where = sinceIso ? 'AND ts>=?' : '';
   const args = sinceIso ? [userId, sinceIso] : [userId];
@@ -590,15 +626,25 @@ function trafficSummary(userId, { buckets = 30, sinceIso = null } = {}) {
       COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down,
       COALESCE(SUM(overhead_bytes),0) AS overhead
     FROM traffic_usage WHERE user_id=? ${where} GROUP BY bucket ORDER BY bucket DESC LIMIT ?`)
-    .all(...args, buckets);
-  const weekly = stmt(`SELECT strftime('%Y-W%W', ts) AS bucket,
-      COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down
-    FROM traffic_usage WHERE user_id=? ${where} GROUP BY bucket ORDER BY bucket DESC LIMIT ?`)
-    .all(...args, buckets);
+    .all(...args, buckets + 1);
+  const dailyForWeeks = stmt(`SELECT strftime('%Y-%m-%d', ts) AS day,
+      COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down,
+      COALESCE(SUM(overhead_bytes),0) AS overhead
+    FROM traffic_usage WHERE user_id=? ${where} GROUP BY day ORDER BY day DESC LIMIT ?`)
+    .all(...args, Math.max(7 * buckets, 365));
+  const weekMap = new Map();
+  for (const r of dailyForWeeks) {
+    const bucket = isoWeekKey(r.day);
+    const acc = weekMap.get(bucket) || { bucket, up: 0, down: 0, overhead: 0 };
+    acc.up += Number(r.up); acc.down += Number(r.down); acc.overhead += Number(r.overhead);
+    weekMap.set(bucket, acc);
+  }
+  const weekly = [...weekMap.values()].sort((a, b) => b.bucket.localeCompare(a.bucket)).slice(0, buckets);
   const monthly = stmt(`SELECT strftime('%Y-%m', ts) AS bucket,
-      COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down
+      COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down,
+      COALESCE(SUM(overhead_bytes),0) AS overhead
     FROM traffic_usage WHERE user_id=? ${where} GROUP BY bucket ORDER BY bucket DESC LIMIT ?`)
-    .all(...args, buckets);
+    .all(...args, buckets + 1);
   const bySource = stmt(`SELECT source, COUNT(*) AS records,
       COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down,
       COALESCE(SUM(overhead_bytes),0) AS overhead
@@ -621,6 +667,9 @@ function trafficRates(userId, windowMs = 6000) {
     window_ms: windowMs,
     up_bps: Math.round(Number(row.up) / seconds),
     down_bps: Math.round(Number(row.down) / seconds),
+    // Explicit names: these are bytes per second, not bits per second.
+    up_bytes_per_sec: Math.round(Number(row.up) / seconds),
+    down_bytes_per_sec: Math.round(Number(row.down) / seconds),
     sampled_bytes: Number(row.up) + Number(row.down)
   };
 }
@@ -934,7 +983,8 @@ module.exports = {
   friendCount, listUsers, getUser, getUserByUsername, getUserByToken, getVpnClient, getSubscription,
   createFriend, setFriendPassword, changeQuota, setUserState, revokeFriend,
   setAllUsersUnlimited, deleteFriend,
-  recordTraffic, trafficHistory, trafficTotals, trafficSummary, trafficRates, sessionHistory,
+  recordTraffic, trafficHistory, trafficTotals, trafficTotalsAll, ledgerStatus, isoWeekKey,
+  trafficSummary, trafficRates, sessionHistory,
   issueApiTokens, findApiToken, rotateApiRefresh, revokeApiToken, revokeApiTokenById, purgeApiTokens,
   addResearchRun, listResearchRuns, addCarrierReport, listCarrierReports,
   openSession, getSession, deleteSession, purgeSessions, getMfa, setMfa,

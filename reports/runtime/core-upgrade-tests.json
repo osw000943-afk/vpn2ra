@@ -42,7 +42,7 @@
   {
     "name": "large JSON API response is gzip-compressed and decodable",
     "status": "PASS",
-    "detail": "encoding=gzip bytes=566"
+    "detail": "encoding=gzip bytes=564"
   },
   {
     "name": "usage summary aggregates upload/download per source",

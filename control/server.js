@@ -37,6 +37,13 @@ const control = {
   webEnabled: envcfg.control.web_enabled !== false
 };
 
+// Virtual node metadata. Server display name is derived from this table,
+// never from the logged-in account's display_name/username.
+const SERVER_META = {
+  uset: { server_name: 'Tài khoản chính', server_type: 'main' },
+  gaming: { server_name: 'Gaming', server_type: 'gaming' }
+};
+
 const RESEARCH_TARGETS = [
   { id: 'api24', label: 'TikTok API24 (api24-normal-alisg.tiktokv.com)', host: 'api24-normal-alisg.tiktokv.com' },
   { id: 'tiktok', label: 'TikTok CDN (tiktokv.com)', host: 'tiktokv.com' },
@@ -670,7 +677,7 @@ app.get('/api', async () => ({
     live: 'GET /api/friend/live',
     ping: 'GET /api/net/ping',
     speedtests: 'GET /api/friend/speedtests',
-    api24: 'GET /api/admin/api24, POST /api/admin/api24, POST /api/admin/api24/run',
+    api24: 'GET /api/admin/api24, POST /api/admin/api24, POST /api/admin/api24/run, POST /api/admin/api24/bench, GET /api/admin/ledger',
     report: 'GET /api/admin/report'
   },
   docs: 'APP_API.md'
@@ -903,7 +910,7 @@ app.get('/api/admin/overview', async (req, reply) => {
     ok: true,
     mode: control.publicTransport,
     public_endpoint: publicEndpointString(),
-    server: { sing_box: processAlive(readPid('sing-box.pid')), api: true, ...st },
+    server: { sing_box: processAlive(readPid('sing-box.pid')), api: processAlive(process.pid), ...st },
     accounts: { friends: cdb.friendCount(), max_friends: envcfg.maxUsers, admin: cdb.adminExists() },
     vpn_users: cdb.activeVpnUsers().length,
     notifications: cdb.db.prepare('SELECT detail FROM audit_logs WHERE action=? ORDER BY id DESC LIMIT 5').all('quota_exhausted').map((x) => x.detail)
@@ -1204,6 +1211,7 @@ app.get('/api/admin/api24', async (req, reply) => {
     config: cfg,
     tcp_fast_open: tfo.status(control.tfo_mode),
     latest: api24.publicSummary(api24.latestRun()),
+    bench: api24.publicSummary(api24.latestBench()),
     policy: 'Research only. The profile probes DNS/TCP/TLS/HTTP/WebSocket. It is never used as the VPN outbound and no user traffic is forwarded to it.'
   });
 });
@@ -1257,6 +1265,28 @@ app.post('/api/admin/api24/run', async (req, reply) => {
     note: 'Measured from this server only. It does not prove carrier classification or billing behaviour.'
   });
 });
+app.post('/api/admin/api24/bench', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  if (rateLimited(req, 'api24_bench', 5, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  const cfg = api24.getConfig();
+  if (!cfg.enabled) return reply.code(409).send({ ok: false, error: 'api24_disabled',
+    note: 'Enable the API24 Research Profile before running benchmark probes.' });
+  const trials = Math.max(1, Math.min(10, Math.floor(Number(req.body?.trials) || 5)));
+  const result = await api24.benchTarget(cfg, { trials });
+  const id = cdb.addResearchRun({
+    branch: api24.BRANCH,
+    target: cfg.host,
+    kind: 'api24_bench',
+    status: 'MEASURED',
+    hypothesis: 'api24_performance_repeated_trials',
+    verdict: 'evidence',
+    detail: JSON.stringify(result),
+    actor: 'admin'
+  });
+  cdb.securityEvent('admin', 'api24_benchmark_run', cfg.host, clientIp(req), `trials=${trials}`);
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, id, branch: api24.BRANCH, result,
+    note: 'Repeated server-side measurements of a permitted hostname. No traffic is forwarded and no application identity is spoofed.' });
+});
 app.get('/api/friend/api24', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const cfg = api24.getConfig();
@@ -1266,6 +1296,7 @@ app.get('/api/friend/api24', async (req, reply) => {
     enabled: cfg.enabled,
     host: cfg.host,
     latest: api24.publicSummary(api24.latestRun()),
+    bench: api24.publicSummary(api24.latestBench()),
     note: 'Read-only. This profile is research-only and is never selected automatically for VPN traffic.'
   });
 });
@@ -1289,6 +1320,9 @@ app.get('/api/friend/usage/summary', async (req, reply) => {
     quota_bytes: u.quota_bytes,
     used_upload: u.used_upload,
     used_download: u.used_download,
+    ledger: { measured_all_time: cdb.trafficTotals(u.id),
+      account_total: Number(u.used_upload || 0) + Number(u.used_download || 0),
+      note: 'account_total is the quota counter; measured_all_time sums traffic_usage rows. A non-zero drift means history rows were removed or an old writer bypassed recordTraffic.' },
     ...cdb.trafficSummary(u.id, { buckets: days, sinceIso: since }),
     sessions: cdb.sessionHistory(u.id, 20)
   });
@@ -1307,6 +1341,9 @@ app.get('/api/admin/users/:id/usage/summary', async (req, reply) => {
     ok: true,
     scope: 'server-observed VPN interface bytes; not a carrier bill',
     user: publicUser(u),
+    ledger: { measured_all_time: cdb.trafficTotals(u.id),
+      account_total: Number(u.used_upload || 0) + Number(u.used_download || 0),
+      note: 'account_total is the quota counter; measured_all_time sums traffic_usage rows.' },
     ...cdb.trafficSummary(u.id, { buckets: days, sinceIso: since }),
     sessions: cdb.sessionHistory(u.id, 50)
   });
@@ -1345,6 +1382,11 @@ app.get('/api/friend/servers', async (req, reply) => {
   const uri = vlessUri(u, req.query.device);
   const ipv4 = await publicIPv4ForEndpoint();
   const uriIp = ipv4 ? vlessUri(u, req.query.device, { server: ipv4, label: `${u.display_name} (IP)` }) : null;
+  // Each node owns its client-visible label. Without an explicit label the
+  // VLESS fragment falls back to the account name, which is why the Gaming
+  // node was imported as the user's username.
+  const gamingUri = vlessUri(u, req.query.device, { label: SERVER_META.gaming.server_name });
+  const gamingUriIp = ipv4 ? vlessUri(u, req.query.device, { server: ipv4, label: `${SERVER_META.gaming.server_name} (IP)` }) : null;
   const endpointCheck = s ? await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid) : null;
   const full = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   const gaming = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
@@ -1355,14 +1397,18 @@ app.get('/api/friend/servers', async (req, reply) => {
     smart: smart ? { ready: true, profile: smart.config, meta: smart.meta } : { ready: false },
     smart_profile_url: `/api/friend/smart/profile${req.query.tfo === '1' ? '?tfo=1' : ''}`,
     servers: [
-      { id: 'uset', name: 'uset', label: 'Tài khoản chính', kind: 'main', ready: !!uri && !!full,
+      { id: 'uset', name: 'uset', server_name: SERVER_META.uset.server_name,
+        server_type: SERVER_META.uset.server_type, owner_id: u.id,
+        label: 'Tài khoản chính', kind: 'main', ready: !!uri && !!full,
         uri, uri_ip: uriIp, profile: full?.config || null, meta: full?.meta || null,
         link: uri ? `shadowrocket://add/${uri}` : null,
         link_ip: uriIp ? `shadowrocket://add/${uriIp}` : null },
-      { id: 'gaming', name: 'gaming', label: 'Gaming · UDP-first', kind: 'gaming', ready: !!uri && !!gaming,
-        uri, uri_ip: uriIp, profile: gaming?.config || null, meta: gaming?.meta || null,
-        link: uri ? `shadowrocket://add/${uri}` : null,
-        link_ip: uriIp ? `shadowrocket://add/${uriIp}` : null }
+      { id: 'gaming', name: 'gaming', server_name: SERVER_META.gaming.server_name,
+        server_type: SERVER_META.gaming.server_type, owner_id: u.id,
+        label: 'Gaming · UDP-first', kind: 'gaming', ready: !!gamingUri && !!gaming,
+        uri: gamingUri, uri_ip: gamingUriIp, profile: gaming?.config || null, meta: gaming?.meta || null,
+        link: gamingUri ? `shadowrocket://add/${gamingUri}` : null,
+        link_ip: gamingUriIp ? `shadowrocket://add/${gamingUriIp}` : null }
     ],
     note: 'Hai node dùng chung UUID/endpoint; gaming chỉ đổi cấu hình client (xudp, IPv4, MTU, LAN direct). Không tạo server vật lý mới và không hứa tốc độ cố định.'
   });
@@ -1469,8 +1515,11 @@ app.get('/api/vpn/config', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const u = cdb.getUser(a.user.id) || a.user;
   const deviceId = cdb.validDeviceId(req.query.device) ? req.query.device : null;
+  const requestedType = String(req.query.server_type || req.query.label || '').toLowerCase();
+  const serverType = requestedType === 'gaming' ? 'gaming' : 'main';
+  const serverLabel = serverType === 'gaming' ? SERVER_META.gaming.server_name : null;
   const ready = accountReady(u);
-  const rawUri = vlessUri(u, deviceId);
+  const rawUri = vlessUri(u, deviceId, serverLabel ? { label: serverLabel } : {});
   const usable = ready && !!rawUri;
   const uri = usable ? rawUri : null;
   const sub = usable ? cdb.getSubscription(u.id) : null;
@@ -1486,6 +1535,8 @@ app.get('/api/vpn/config', async (req, reply) => {
     subscription_url: sub ? `/api/sub/${sub.token}` : null,
     experimental_uri: usable ? experimentalUri(u, deviceId) : null,
     config: uri ? parseVlessConfig(uri) : null,
+    server_name: serverLabel || SERVER_META.uset.server_name,
+    server_type: serverType,
     full_tunnel: profile ? profile.config : null,
     profile_meta: profile ? profile.meta : null,
     endpoint_check: sub ? await checkPublicEndpoint(sub.token, cdb.getVpnClient(u.id)?.uuid) : null,
@@ -1522,6 +1573,10 @@ app.get('/api/vpn/metrics', async (req, reply) => {
   const u = cdb.getUser(a.user.id) || a.user;
   const stats = liveStats(u);
   const totals = cdb.trafficTotals(u.id);
+  const rates = cdb.trafficRates(u.id, 6000);
+  const usedUpload = Number(u.used_upload || 0);
+  const usedDownload = Number(u.used_download || 0);
+  const usedTotal = usedUpload + usedDownload;
   const sessions = cdb.sessionHistory(u.id, 10).map((r) => ({
     id: r.id,
     started_at: r.ts_start,
@@ -1540,17 +1595,19 @@ app.get('/api/vpn/metrics', async (req, reply) => {
     active: stats.active,
     tunnel_open: stats.tunnel_open,
     last_traffic_at: stats.last_traffic_at,
-    used_upload: totals.up,
-    used_download: totals.down,
-    used_bytes: totals.total,
+    used_upload: usedUpload,
+    used_download: usedDownload,
+    used_bytes: usedTotal,
     overhead_bytes: totals.overhead,
     quota_bytes: u.quota_bytes || 0,
-    remaining_bytes: Math.max(0, (u.quota_bytes || 0) - totals.total),
-    up_bps: stats.up_bps,
-    down_bps: stats.down_bps,
-    total_bps: stats.total_bps,
-    rate_window_ms: stats.rate_window_ms,
-    rate_source: stats.rate_source,
+    remaining_bytes: Math.max(0, (u.quota_bytes || 0) - usedTotal),
+    up_bps: rates.up_bps,
+    down_bps: rates.down_bps,
+    up_bytes_per_sec: rates.up_bytes_per_sec,
+    down_bytes_per_sec: rates.down_bytes_per_sec,
+    total_bps: rates.up_bps + rates.down_bps,
+    rate_window_ms: rates.window_ms,
+    rate_source: 'traffic_usage',
     live_up_bps: stats.live_up_bps,
     live_down_bps: stats.live_down_bps,
     sessions,
@@ -1849,7 +1906,8 @@ app.get('/api/experimental/analyze', async (req, reply) => {
 app.get('/api/friend/live', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const fresh = cdb.getUser(a.user.id) || a.user;
-  return reply.send({ ok: true, quota_bytes: fresh.quota_bytes, ...liveStats(fresh) });
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ts: new Date().toISOString(),
+    quota_bytes: fresh.quota_bytes, ...liveStats(fresh) });
 });
 app.get('/api/friend/subscription', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
@@ -2158,16 +2216,37 @@ function tlsStatus() {
     return { enabled: true, error: e.message };
   }
 }
+// A single sampler owns the /proc delta state. Previously the SSE tick,
+// several endpoints and the 60s metrics writer all called cpuPct()/netRates(),
+// so each consumer measured a different (often tiny) interval.
+const systemRateCache = { cpu_pct: 0, net_rx_bps: 0, net_tx_bps: 0, t: 0, available: false };
+function sampleSystemRates() {
+  try {
+    systemRateCache.cpu_pct = cpuPct();
+    const n = netRates();
+    systemRateCache.net_rx_bps = n.rx_bps;
+    systemRateCache.net_tx_bps = n.tx_bps;
+    systemRateCache.t = Date.now();
+    systemRateCache.available = true;
+  } catch { systemRateCache.available = false; }
+}
+const systemRateTimer = setInterval(sampleSystemRates, 2000);
+systemRateTimer.unref();
+
 function systemStats() {
   const r = ram();
   const dbSize = (() => { try { return fs.statSync(cdb.DB_PATH).size; } catch { return null; } })();
   return {
-    cpu_pct: cpuPct(), ram_used_kb: r.used_kb, ram_total_kb: r.total_kb,
+    cpu_pct: systemRateCache.cpu_pct,
+    rates_available: systemRateCache.available,
+    rates_at: systemRateCache.t > 0 ? new Date(systemRateCache.t).toISOString() : null,
+    ram_used_kb: r.used_kb, ram_total_kb: r.total_kb,
     disk_total: disk().total, disk_free: disk().free,
     uptime_s: Math.floor(process.uptime()),
     process_rss_kb: procRssKb(),
     fd_count: fdCount(),
     db_size_bytes: dbSize,
+    eligible_vpn_users: cdb.activeVpnUsers().length,
     ws: wsStats(),
     api_latency_ms: apiTimes.length ? +(apiTimes.reduce((a, b) => a + b, 0) / apiTimes.length).toFixed(2) : 0
   };
@@ -2186,7 +2265,16 @@ function probe(host, port, timeout = 3000) {
 
 app.get('/api/monitor/server', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
-  return reply.send({ ok: true, ...systemStats(), sing_box: processAlive(readPid('sing-box.pid')) });
+  const connections = cdb.db.prepare('SELECT COUNT(*) AS n FROM connection_sessions WHERE ts_end IS NULL').get();
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    ts: new Date().toISOString(),
+    ...systemStats(),
+    observed_total_bytes: cdb.trafficTotalsAll(),
+    sing_box: processAlive(readPid('sing-box.pid')),
+    open_connections: Number(connections?.n || 0),
+    friends: cdb.listUsers().filter((u) => !u.revoked_at).length
+  });
 });
 app.get('/api/monitor/network', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
@@ -2196,7 +2284,8 @@ app.get('/api/monitor/network', async (req, reply) => {
   }));
   const lost = probes.filter((p) => !p.ok).length;
   return reply.send({
-    ok: true, rates: netRates(), probes,
+    ok: true, rates: { rx_bps: systemRateCache.net_rx_bps, tx_bps: systemRateCache.net_tx_bps,
+      sampled_at: systemRateCache.t > 0 ? new Date(systemRateCache.t).toISOString() : null }, probes,
     packet_loss_pct: +(lost / probes.length * 100).toFixed(1),
     note: 'TCP connect probes from this host; not a substitute for client-side ICMP or remote website latency.'
   });
@@ -2214,6 +2303,9 @@ function sseSession(req, reply, role) {
   }
   return s;
 }
+// Hijacked SSE responses are not tracked by Fastify. Without an explicit
+// registry, app.close() waits forever for an open event stream on shutdown.
+const sseClients = new Set();
 function startSse(req, reply, s, intervalMs, producer) {
   reply.hijack();
   const raw = reply.raw;
@@ -2224,27 +2316,50 @@ function startSse(req, reply, s, intervalMs, producer) {
     'X-Accel-Buffering': 'no'
   });
   raw.write('retry: 3000\n\n');
-  let closed = false;
+  let closed = false, backpressure = false, timer = null, heartbeat = null;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (timer) clearInterval(timer);
+    if (heartbeat) clearInterval(heartbeat);
+    sseClients.delete(close);
+    try { raw.end(); } catch {}
+  };
+  sseClients.add(close);
   const send = (event, data) => {
-    if (closed || raw.destroyed) return;
-    raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    if (closed || raw.destroyed || backpressure) return;
+    try {
+      if (!raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)) {
+        backpressure = true;
+        raw.once('drain', () => { backpressure = false; });
+      }
+    } catch { close(); }
   };
   const tick = () => {
     if (closed || raw.destroyed) return;
     try {
       const payload = producer(s);
-      if (payload?.gone) { send('gone', payload); closed = true; clearInterval(timer); raw.end(); return; }
+      if (payload?.gone) { send('gone', payload); close(); return; }
       send('update', payload);
     } catch (e) {
       send('stream_error', { message: e.message });
     }
   };
   send('ready', { ts: new Date().toISOString(), interval_ms: intervalMs });
-  const timer = setInterval(tick, intervalMs);
+  timer = setInterval(tick, intervalMs);
   timer.unref();
-  const heartbeat = setInterval(() => { if (!closed && !raw.destroyed) raw.write(': keep-alive\n\n'); }, 15000);
+  heartbeat = setInterval(() => {
+    if (closed || raw.destroyed || backpressure) return;
+    try {
+      if (!raw.write(': keep-alive\n\n')) {
+        backpressure = true;
+        raw.once('drain', () => { backpressure = false; });
+      }
+    } catch { close(); }
+  }, 15000);
   heartbeat.unref();
-  req.raw.on('close', () => { closed = true; clearInterval(timer); clearInterval(heartbeat); });
+  req.raw.on('close', close);
+  raw.on('error', close);
 }
 app.get('/api/friend/stream', async (req, reply) => {
   const s = sseSession(req, reply, 'friend'); if (!s) return;
@@ -2266,6 +2381,8 @@ app.get('/api/friend/stream', async (req, reply) => {
 app.get('/api/admin/stream', async (req, reply) => {
   const s = sseSession(req, reply, 'admin'); if (!s) return;
   return startSse(req, reply, s, 2000, () => {
+    const fresh = sessionFor(req);
+    if (!fresh || fresh.role !== 'admin' || !sessionUsable(fresh)) return { gone: true, reason: 'session_unavailable' };
     const connections = cdb.db.prepare('SELECT COUNT(*) AS n FROM connection_sessions WHERE ts_end IS NULL').get();
     return {
       ts: new Date().toISOString(),
@@ -2360,6 +2477,11 @@ app.get('/api/admin/metrics', async (req, reply) => {
   });
 });
 
+app.get('/api/admin/ledger', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ...cdb.ledgerStatus(),
+    note: 'Read-only reconciliation of quota counters against traffic_usage. No data is reset or synthesised.' });
+});
 app.get('/api/admin/report', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
   const users = cdb.listUsers().filter((u) => !u.revoked_at);
@@ -2388,10 +2510,13 @@ app.get('/api/admin/report', async (req, reply) => {
     api24: {
       ...api24Cfg,
       latest: api24.publicSummary(api24.latestRun()),
+      bench: api24.publicSummary(api24.latestBench()),
       policy: 'Research-only. Never selected as the VPN outbound; no traffic is forwarded and no application identity is spoofed.'
     },
+    accounting: { ...cdb.ledgerStatus(),
+      note: 'account = authoritative quota counters, measured = traffic_usage rows. Drift is reported, not rewritten.' },
     health: {
-      api: true,
+      api: processAlive(process.pid),
       sing_box_process: processAlive(sbPid),
       sing_box_config: (() => { try { return fs.existsSync(path.join(ROOT, 'config', 'sing-box.json')); } catch { return false; } })(),
       db_integrity: (() => { try { return String(cdb.db.prepare('PRAGMA quick_check').get()?.quick_check || '').toLowerCase() === 'ok'; } catch { return false; } })(),
@@ -2468,7 +2593,10 @@ function wsStats() {
     reject_reasons: Object.fromEntries(wsRejectReasons),
     close_reasons: Object.fromEntries(wsCloseReasons),
     users: users.size,
+    // Gauge of bytes held by currently open pairs. It can shrink when a pair
+    // closes — charts must use observed_total_bytes instead.
     bytes: { up, down, total: up + down },
+    observed_total_bytes: cdb.trafficTotalsAll(),
     max_connections: Number(control.ws_max_connections || 2000),
     max_connections_per_user: Number(control.ws_max_connections_per_user || 8),
     max_payload: Number(control.ws_max_payload || 1024 * 1024),
@@ -2533,7 +2661,8 @@ function flushPair(pair, final = false) {
   if (!pair || pair.closed && !final) return;
   const du = pair.upBytes - pair.countedUp;
   const dd = pair.downBytes - pair.countedDown;
-  const iso = cdb.now();
+  // Attribute traffic to the time the bytes flowed, not to the flush tick.
+  const iso = pair.lastTrafficAt ? new Date(pair.lastTrafficAt).toISOString() : cdb.now();
   if (du > 0 || dd > 0) {
     try {
       cdb.recordTraffic(pair.user.id, du, dd, 'ws-proxy', iso);
@@ -2583,6 +2712,7 @@ function closePair(pair, code = 1000, reason = 'normal') {
     liveTraffic.delete(pair.user.id);
     lastTrafficSeen.delete(pair.user.id);
     speedPrev.delete(pair.user.id);
+    liveRateCache.delete(pair.user.id);
   }
   try { pair.client.close(code, String(reason).slice(0, 120)); } catch {}
   try { pair.upstream.close(code, String(reason).slice(0, 120)); } catch {}
@@ -2628,45 +2758,80 @@ function bumpLiveTraffic(userId, up, down) {
   liveTraffic.set(userId, cur);
   if (up + down > 0) lastTrafficSeen.set(userId, Date.now());
 }
-function liveStats(user) {
-  const live = liveTraffic.get(user.id) || { up: 0, down: 0 };
-  const usedUpload = (user.used_upload || 0) + live.up;
-  const usedDownload = (user.used_download || 0) + live.down;
+
+// One sampler owns speedPrev and liveRateCache. Previously every endpoint
+// calling liveStats() overwrote speedPrev, so rate samples from different
+// callers (SSE 1s, poll 2s, app API) stole each other's deltas.
+const LIVE_RATE_INTERVAL_MS = 1000;
+const liveRateCache = new Map();
+function sampleLiveRates() {
   const now = Date.now();
-  const prev = speedPrev.get(user.id);
-  const dbRates = cdb.trafficRates(user.id, 6000);
-  let liveUpBps = 0, liveDownBps = 0;
-  if (prev) {
+  for (const [id, cur] of liveTraffic) {
+    const prev = speedPrev.get(id);
+    speedPrev.set(id, { t: now, up: cur.up, down: cur.down });
+    if (!prev) continue;
     const dt = (now - prev.t) / 1000;
-    if (dt > 0) {
-      liveUpBps = Math.max(0, (live.up - prev.up) / dt);
-      liveDownBps = Math.max(0, (live.down - prev.down) / dt);
-    }
+    if (dt <= 0) continue;
+    liveRateCache.set(id, {
+      t: now,
+      up_bps: Math.max(0, (cur.up - prev.up) / dt),
+      down_bps: Math.max(0, (cur.down - prev.down) / dt)
+    });
   }
-  const upBps = dbRates.up_bps + liveUpBps;
-  const downBps = dbRates.down_bps + liveDownBps;
-  speedPrev.set(user.id, { t: now, up: live.up, down: live.down });
-  const wsLast = lastTrafficSeen.get(user.id) || 0;
-  const dbLast = user.last_seen ? Date.parse(user.last_seen) : 0;
+  for (const [id, v] of liveRateCache) if (now - v.t > 10000) liveRateCache.delete(id);
+}
+const liveRateTimer = setInterval(sampleLiveRates, LIVE_RATE_INTERVAL_MS);
+liveRateTimer.unref();
+
+function liveStats(user) {
+  const u = cdb.getUser(user?.id) || user;
+  let totals, measured, dataAvailable = true;
+  try {
+    measured = cdb.trafficTotals(u.id);
+    // users.used_* is the authoritative quota counter (it is what
+    // enforceQuota uses). traffic_usage is the history ledger. They can
+    // diverge if rows are removed by tooling, so expose the drift instead of
+    // silently presenting a different "used" value on the dashboard.
+    const up = Number(u.used_upload || 0);
+    const down = Number(u.used_download || 0);
+    totals = { up, down, total: up + down, overhead: measured.overhead };
+  } catch { dataAvailable = false; totals = { up: 0, down: 0, total: 0, overhead: 0 }; measured = totals; }
+  const now = Date.now();
+  const sample = liveRateCache.get(u.id);
+  const rateAvailable = !!sample && now - sample.t <= 5000;
+  const upBps = rateAvailable ? sample.up_bps : 0;
+  const downBps = rateAvailable ? sample.down_bps : 0;
+  const wsLast = lastTrafficSeen.get(u.id) || 0;
+  const dbLast = u.last_seen ? Date.parse(u.last_seen) : 0;
   const lastData = Math.max(wsLast, Number.isFinite(dbLast) ? dbLast : 0);
   const active = lastData > 0 && now - lastData <= 60000;
-  const wsOpen = activeWs.has(user.id);
+  const wsOpen = activeWs.has(u.id);
   return {
     active,
     tunnel_open: wsOpen,
     transport_observed: active && !wsOpen ? (control.publicTransport === 'tcp' ? 'tcp' : 'tls') : (wsOpen ? 'ws' : null),
     last_traffic_at: lastData > 0 ? new Date(lastData).toISOString() : null,
+    // Bytes per second. liveTraffic is a cumulative counter of all bytes
+    // (flushed and unflushed), so its delta alone is the complete live rate.
+    // Adding it to cdb.trafficRates() double-counted the same bytes.
     up_bps: Math.round(upBps),
     down_bps: Math.round(downBps),
     total_bps: Math.round(upBps + downBps),
-    rate_window_ms: dbRates.window_ms,
-    rate_source: 'traffic_usage+ws-live',
-    live_up_bps: Math.round(liveUpBps),
-    live_down_bps: Math.round(liveDownBps),
-    used_upload: usedUpload,
-    used_download: usedDownload,
-    used_bytes: usedUpload + usedDownload,
-    remaining_bytes: Math.max(0, (user.quota_bytes || 0) - usedUpload - usedDownload)
+    up_bytes_per_sec: Math.round(upBps),
+    down_bytes_per_sec: Math.round(downBps),
+    total_bytes_per_sec: Math.round(upBps + downBps),
+    rate_window_ms: LIVE_RATE_INTERVAL_MS,
+    rate_source: rateAvailable ? 'ws-live-sampler' : 'unavailable',
+    rate_available: rateAvailable,
+    data_available: dataAvailable,
+    ledger_measured_bytes: measured.total,
+    ledger_drift_bytes: Math.max(0, totals.total - measured.total),
+    live_up_bps: Math.round(upBps),
+    live_down_bps: Math.round(downBps),
+    used_upload: dataAvailable ? totals.up : null,
+    used_download: dataAvailable ? totals.down : null,
+    used_bytes: dataAvailable ? totals.total : null,
+    remaining_bytes: dataAvailable ? Math.max(0, (u.quota_bytes || 0) - totals.total) : null
   };
 }
 
@@ -2750,7 +2915,7 @@ app.server.on('upgrade', (req, socket, head) => {
       id: ++wsSeq, client: ws, upstream: up, user, deviceId, sid,
       upBytes: 0, downBytes: 0, countedUp: 0, countedDown: 0,
       alive: true, upAlive: true, closed: false,
-      lastActivity: Date.now(), lastFlush: Date.now(),
+      lastActivity: Date.now(), lastFlush: Date.now(), lastTrafficAt: 0,
       clientQueue: { items: [], bytes: 0 }, upQueue: { items: [], bytes: 0 },
       flushTimer: null, startedAt: Date.now(), remote
     };
@@ -2776,6 +2941,7 @@ app.server.on('upgrade', (req, socket, head) => {
       const n = Buffer.isBuffer(d) ? d.length : Buffer.byteLength(String(d));
       pair.upBytes += n;
       pair.lastActivity = Date.now();
+      pair.lastTrafficAt = Date.now();
       bumpLiveTraffic(user.id, n, 0);
       if (!queueSend(up, pair.clientQueue, d)) { closePair(pair, 1013, 'upstream_queue_overflow'); return; }
       scheduleFlush();
@@ -2785,6 +2951,7 @@ app.server.on('upgrade', (req, socket, head) => {
       const n = Buffer.isBuffer(d) ? d.length : Buffer.byteLength(String(d));
       pair.downBytes += n;
       pair.lastActivity = Date.now();
+      pair.lastTrafficAt = Date.now();
       bumpLiveTraffic(user.id, 0, n);
       if (!queueSend(ws, pair.upQueue, d)) { closePair(pair, 1013, 'client_queue_overflow'); return; }
       scheduleFlush();
@@ -2851,21 +3018,30 @@ async function main() {
   }
   await app.listen({ host: control.appHost, port: control.internalPort });
   process.stdout.write(`tiktunnel-control listening on ${control.appHost}:${control.internalPort} public=${control.appPort} mode=${control.publicTransport}\n`);
+  sampleSystemRates();
+  sampleLiveRates();
   setInterval(enforceQuota, Number(control.quota_check_ms || 10000)).unref();
   setInterval(() => {
     const s = systemStats();
-    const n = netRates();
     cdb.addMetric({ cpu_pct: s.cpu_pct, ram_used_kb: s.ram_used_kb, ram_total_kb: s.ram_total_kb,
-      net_rx_bytes: n.rx_bps, net_tx_bytes: n.tx_bps, active_vpn: cdb.activeVpnUsers().length,
-      api_latency_ms: s.api_latency_ms });
+      net_rx_bytes: systemRateCache.net_rx_bps, net_tx_bytes: systemRateCache.net_tx_bps,
+      active_vpn: wsPairs.size, api_latency_ms: s.api_latency_ms });
     cdb.purgeNotifications(200);
     cdb.purgeSpeedTests(100);
   }, 60000).unref();
   const shutdown = async () => {
     clearInterval(wsHeartbeat);
+    clearInterval(liveRateTimer);
+    clearInterval(systemRateTimer);
     try { closeAllWs('server_shutdown'); } catch {}
+    for (const close of [...sseClients]) { try { close(); } catch {} }
     await new Promise((r) => setTimeout(r, 150));
-    try { await app.close(); } finally { process.exit(0); }
+    try {
+      await Promise.race([
+        app.close(),
+        new Promise((r) => setTimeout(r, 2000))
+      ]);
+    } finally { process.exit(0); }
   };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);

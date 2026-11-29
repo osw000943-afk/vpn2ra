@@ -1,5 +1,28 @@
 # CHANGELOG.md
 
+## 2.3.1 — Core system fix, data/realtime consistency, Gaming name, API24 benchmark
+
+### Fixed
+- **Đếm trùng data (root cause):** `liveStats()` cộng bộ đếm `liveTraffic` (toàn bộ byte của kết nối đang mở) vào `users.used_*` vốn đã chứa byte đã flush → "đã dùng" tăng dần rồi tụt lúc đóng kết nối; tốc độ cũng cộng `traffic_usage` + delta live của cùng một byte (~2×). Giờ `used_*` lấy từ bộ đếm quota (`users.used_*`), tốc độ lấy từ **một** sampler duy nhất (1 giây); `/api/vpn/metrics` dùng riêng cửa sổ DB 6 giây, không cộng live. Thêm `data_available`, `rate_available`, `ledger_drift_bytes`.
+- **Header VLESS bị tính nhầm thành payload:** parser đọc byte command thành address-type → UDP không được trừ header, `headerBytes` sai 1 byte, `destination.log` sai. Đã xác minh layout thật bằng sing-box (`command, port(2), atype, address`), tách ra `control/vless-header.js`, chờ đủ header mới phân loại; overhead được ghi riêng và không vào quota. Thêm flush khi mux shutdown để không mất ~2s traffic.
+- **SSE treo lúc shutdown:** response bị `hijack()` không nằm trong danh sách đóng của Fastify → `app.close()` chờ vô hạn khi có client streaming. Đã đăng ký `sseClients`, đóng hết trước `app.close()` và giới hạn 2s; bỏ qua backpressure, có error listener.
+- **Poll chồng SSE:** `es.onerror` không đóng EventSource nên browser tự reconnect trong khi poll 2s vẫn chạy → hai vòng cập nhật cùng lúc. Giờ đóng stream trước khi fallback, dừng poll ngay khi SSE sống lại, backoff 2s→30s, thử lại SSE sau 4 poll thành công, thêm trạng thái `STALE` và timestamp "Cập nhật lúc …".
+- **CPU/RAM/network steer nhau:** nhiều caller cùng gọi `cpuPct()`/`netRates()` làm mẫu delta bị cướp. Đã đưa vào một sampler 2s duy nhất; `server_metrics.active_vpn` giờ là số kết nối thật, `eligible_vpn_users` tách riêng; `server.api` không còn hardcode `true`.
+- **Tên server Gaming hiện username:** URI fragment lấy `opts.label || u.display_name`. Giờ metadata tĩnh `SERVER_META` (`server_name: 'Gaming'`, `server_type: 'gaming'`, `owner_id`) được dùng cho label URI, `/api/vpn/config?server_type=gaming` và UI; account name chỉ còn là label của node chính và subscription. Không đụng owner/quyền.
+- **Lệch quota vs lịch sử do test cleanup:** `tests/app-api-test.js` và `tests/core-upgrade-test.js` xoá row `traffic_usage` marker nhưng không trừ lại `users.used_*`. Đã sửa cleanup; thêm `GET /api/admin/ledger` để **báo cáo** chênh lệch (không tự sửa/reset dữ liệu cũ).
+- **Tổng hợp lịch sử:** weekly dùng ISO week thay vì `%Y-W%W` (sai khi qua năm mới), weekly/monthly có `overhead_bytes`, daily lấy `buckets+1`; timestamp ghi theo thời điểm byte đi qua thay vì lúc flush.
+- **API24 benchmark:** `benchTarget()` tham số `path` che khuất module `path` → không ghi được file; `dns.errors` đếm cả key `null` → báo 24 lỗi dù DNS 100%; `tcp_unavailable` phân loại sai. Đã sửa cả ba.
+
+### Added
+- `control/vless-header.js` (parser thuần, có unit test), `tests/system-fix-test.js` (48 checks: concurrent traffic, refresh khi có traffic, restart, SSE reconnect, 2 tài khoản, Gaming, API24 DNS failure, backend thiếu dữ liệu, static guard frontend), `npm run test:system`.
+- `POST /api/admin/api24/bench` (admin + CSRF + rate limit + gate `api24_enabled`), lưu `research_runs` kind `api24_bench`, `GET /api/admin/ledger`, các alias `*_bytes_per_sec`, `observed_total_bytes`, `ts` trên `/api/monitor/server` và `/api/friend/live`.
+- `API24_RESEARCH_REPORT.md`: benchmark 10 lần đo DNS/TCP/TLS/HTTP, lỗi phát hiện, giới hạn và hướng tiếp theo.
+
+### Verified
+- `npm run test:all`: **251 checks PASS, 0 FAIL** (38+22+37+30+22+25+15+14+48).
+- Restart thật với dữ liệu có sẵn: `used_upload`, `used_download` và số row `traffic_usage` không đổi.
+- Benchmark API24 10 trial: DNS median 1.21 ms, TCP 2.87 ms, TLS 12.94 ms, HTTP `HEAD /` 36.51 ms, 100% thành công, `404` 10/10; DNS failure trả `null` thay vì 0 giả.
+
 ## 2.3.0 — Auto-Smart Node, Shadowrocket fallback và ổn định client
 
 ### Added
