@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Consistent backup of code, configuration, TLS material and SQLite data.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="$ROOT/backups/tiktunnel-$TS.tar.gz"
@@ -16,18 +17,33 @@ node -e "const d=require('$ROOT/control/db'); const r=d.checkIntegrity(); if(!r.
 DB="$(node -p "require('$ROOT/config/runtime').control.db_path")"
 node -e "const {DatabaseSync}=require('node:sqlite'); const src=new DatabaseSync(process.argv[1]); src.exec(\"VACUUM INTO '\"+process.argv[2].replace(/'/g,\"''\")+\"'\"); src.close();" "$DB" "$TMPDB"
 
-INCLUDE=(
-  config/settings.json config/env config/runtime.js config/control.json
-  config/secrets.env config/sing-box.json config/tls
-  control web server api scripts subscriptions package.json package-lock.json
-  README.md ARCHITECTURE.md API.md APP_API.md
-)
 rm -rf "$STAGE"; mkdir -p "$STAGE"
-for f in "${INCLUDE[@]}"; do
+while IFS= read -r f; do
+  [ -z "$f" ] && continue
   [ -e "$ROOT/$f" ] || continue
   mkdir -p "$STAGE/$(dirname "$f")"
   cp -a "$ROOT/$f" "$STAGE/$f"
-done
+done <<'INCLUDE_EOF'
+config/settings.json
+config/env
+config/runtime.js
+config/control.json
+config/secrets.env
+config/sing-box.json
+config/tls
+control
+web
+server
+api
+scripts
+subscriptions
+package.json
+package-lock.json
+README.md
+ARCHITECTURE.md
+API.md
+APP_API.md
+INCLUDE_EOF
 mkdir -p "$STAGE/database"
 cp "$TMPDB" "$STAGE/database/control.db"
 tar -czf "$OUT" -C "$STAGE" . >/dev/null

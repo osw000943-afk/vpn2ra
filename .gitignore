@@ -8,6 +8,7 @@ database/*.db-*
 logs/*
 backups/*
 tests/runtime/*
+config/tls/*
 *.pid
 .tmp*
 .env

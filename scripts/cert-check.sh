@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Check the configured TLS certificate without starting the listener.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 cd "$ROOT"
 node - <<'NODE'
 const runtime = require('./config/runtime');

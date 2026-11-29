@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start all TikTunnel components. Refuses to create duplicate processes.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 
 cd "$ROOT"
 rotate_logs

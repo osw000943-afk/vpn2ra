@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-29T03:41:05.753Z",
+  "generated_at": "2026-11-29T04:24:15.011Z",
   "transport": "ws",
   "tls": true,
   "sni": "localhost",
@@ -94,7 +94,7 @@
     {
       "name": "VLESS-over-WSS download 8 MiB",
       "status": "PASS",
-      "detail": "200 8388608 101ms"
+      "detail": "200 8388608 157ms"
     },
     {
       "name": "UDP through VLESS-over-WSS",
@@ -114,7 +114,7 @@
     {
       "name": "download after reconnect",
       "status": "PASS",
-      "detail": "200 8388608 85ms"
+      "detail": "200 8388608 117ms"
     },
     {
       "name": "SQLite integrity after TLS/WSS traffic",

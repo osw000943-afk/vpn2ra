@@ -3,7 +3,7 @@
 # acting, never acts during an expected config change (apply lock), and applies
 # a restart budget with exponential backoff to avoid restart loops.
 set -u
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+. "$(dirname "$0")/common.sh"
 
 PORT="$(node -p "require('$ROOT/config/runtime').control.singbox_ws_port")"
 APORT="$(node -p "require('$ROOT/config/runtime').control.app_internal_port")"

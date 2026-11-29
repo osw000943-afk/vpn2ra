@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Render config from DB, validate, then restart only sing-box.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 
 cd "$ROOT"
 trap 'rm -f "$APPLY_LOCK"' EXIT
 touch "$APPLY_LOCK"
 cp -f "$ROOT/config/sing-box.json" "$ROOT/backups/sing-box.last.json" 2>/dev/null || true
-node "$ROOT/server/render-config.js" >/dev/null
+node "$ROOT/server/render-control-config.js" >/dev/null
 "$ROOT/bin/sing-box" check -c "$ROOT/config/sing-box.json" >/dev/null
 
 p="$(read_pid "$SB_PID" || true)"

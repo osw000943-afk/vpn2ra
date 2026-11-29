@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # User-only installer. Never uses sudo/root/apt/systemd.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 cd "$ROOT"
 umask 077
 
@@ -22,9 +23,7 @@ if [ ! -f "$ROOT/.env" ] && [ ! -f "$ROOT/config/env" ]; then
   echo "Store it now; it is not written to any log."
 fi
 
-if [ ! -d "$ROOT/node_modules/fastify" ]; then
-  npm install --omit=dev --no-audit --no-fund
-fi
+sh "$ROOT/scripts/npm-install.sh"
 
 if [ ! -x "$ROOT/bin/sing-box" ] || ! "$ROOT/bin/sing-box" version >/dev/null 2>&1; then
   node "$ROOT/scripts/get-singbox.js"

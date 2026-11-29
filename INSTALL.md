@@ -25,4 +25,6 @@ bash scripts/renew-cert.sh
 bash scripts/benchmark.sh
 ```
 
+For a provider startup command, use `bash scripts/bootstrap.sh && bash scripts/start.sh` (or `sh ...`; every management script is now POSIX-sh compatible). Do **not** pass a comma-separated package list to `npm install`; `scripts/npm-install.sh` validates `package.json`/`package-lock.json` with `JSON.parse` and installs with `npm ci`, so empty elements such as `ws, , bcryptjs, fastify, ,` cannot reach npm.
+
 Historical notes about an earlier provider/tunnel environment remain in `CONNECTIVITY_AUDIT.md` and are no longer the active transport design.

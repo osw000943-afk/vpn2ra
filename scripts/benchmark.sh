@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Real measurements only. Requires the service to be running.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 cd "$ROOT"
 node tests/network-benchmark.js
 if [ -f tests/tls-ws-benchmark.js ]; then

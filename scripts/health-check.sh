@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lightweight health check. Auto-restart is opt-in via AUTO_RESTART=1.
 set -u
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+. "$(dirname "$0")/common.sh"
 
 fail=0
 check() {

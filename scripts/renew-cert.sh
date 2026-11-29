@@ -2,8 +2,9 @@
 # Optional certificate renewal. Uses certbot only if it is already installed;
 # never installs system packages. The running port-mux reloads changed files
 # automatically (or on SIGHUP), so no restart is required.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 if ! command -v certbot >/dev/null 2>&1; then
   echo "certbot not installed; place a valid certificate in config/tls/ or renew externally"
   exit 2

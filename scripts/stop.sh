@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Stop all TikTunnel components (only processes owned by this user).
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 
 stop_by_pidfile() {
   local f="$1" p

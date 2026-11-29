@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Restore from a backup archive. Requires explicit --confirm to overwrite.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 
 ARCHIVE="${1:-}"
 [ "${2:-}" = "--confirm" ] || { echo "usage: restore.sh <archive.tar.gz> --confirm"; exit 2; }

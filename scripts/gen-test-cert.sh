@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # TEST ONLY: generate a local CA and localhost certificate for automated tests.
 # Never use this certificate for a public production endpoint.
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 DIR="${1:-$ROOT/tests/runtime/tls}"
 mkdir -p "$DIR"
 umask 077

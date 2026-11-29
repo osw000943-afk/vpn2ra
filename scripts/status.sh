@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -u
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+. "$(dirname "$0")/common.sh"
 
 SB="$(read_pid "$SB_PID" || true)"
 API="$(read_pid "$API_PID" || true)"

@@ -2,7 +2,9 @@
 # Shared helpers. Sourced by all management scripts.
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_PATH="$0"
+if [ -n "${BASH_VERSION:-}" ]; then eval 'SCRIPT_PATH="${BASH_SOURCE[0]}"'; fi
+ROOT="$(CDPATH= cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 export ROOT
 if [ -f "$ROOT/.env" ]; then
   set -a

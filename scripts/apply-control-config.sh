@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+set -eu
+if [ -n "${BASH_VERSION:-}" ]; then set -o pipefail; fi
+. "$(dirname "$0")/common.sh"
 
 cd "$ROOT"
 trap 'rm -f "$APPLY_LOCK"' EXIT
