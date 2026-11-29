@@ -169,6 +169,33 @@ async function main() {
     vbSub.ok && vbSub.uri === 'v2box://install-sub?url=' + encodeURIComponent('https://example.com/sub/token') + '&name=Main');
   check('subscription links reject non-http URLs', !exp.v2box.subscriptionLink('ftp://x', 'n').ok);
 
+  // --- Manual SNI override (opt-in, TLS never enabled by it) ---
+  const sniUrl = exp.serialize(vless, 'v2box', { sni: 'https://vpn.example.com/path?x=1' });
+  check('manual SNI accepts a pasted URL and keeps only its hostname',
+    sniUrl.ok && sniUrl.sni_override === 'vpn.example.com' && new URL(sniUrl.uri).searchParams.get('sni') === 'vpn.example.com',
+    sniUrl.error || sniUrl.sni_override);
+  check('manual SNI does not turn TLS on', sniUrl.ok && sniUrl.tls === false && new URL(sniUrl.uri).searchParams.get('security') === 'none');
+  const sniBare = exp.serialize(vless, 'shadowrocket', { sni: 'vpn.example.com' });
+  check('manual SNI accepts a bare hostname', sniBare.ok && sniBare.sni_override === 'vpn.example.com');
+  const sniExtra = exp.serialize({ ...source(), uri: extra }, 'v2box', { sni: 'vpn.example.com' });
+  check('manual SNI preserves unknown query parameters verbatim', sniExtra.ok && sniExtra.uri.includes('alpn=h2%2Chttp%2F1.1'));
+  const tlsSni = exp.serialize(ws, 'v2box', { sni: 'new.example.com' });
+  check('manual SNI replaces an existing sni on a TLS config', tlsSni.ok && new URL(tlsSni.uri).searchParams.get('sni') === 'new.example.com');
+  const vmessSni = exp.serialize(vmess, 'shadowrocket', { sni: 'vm.example.com' });
+  check('VMess manual SNI is written into the JSON share link', vmessSni.ok && decodeVMess(vmessSni.uri).sni === 'vm.example.com');
+  const ssSni = exp.serialize({ server_name: 'SS node', uri: ssUri }, 'v2box', { sni: 'vpn.example.com' });
+  check('Shadowsocks reports SNI as unsupported instead of a fake config', !ssSni.ok && ssSni.error === 'sni_unsupported');
+  for (const [bad, expected] of [
+    ['https://user:pass@vpn.example.com', 'credentials_in_sni_url'],
+    ['127.0.0.1', 'private_sni'],
+    ['api24-normal-alisg.tiktokv.com', 'research_only_sni'],
+    ['not a host!', 'invalid_sni'],
+    ['ftp://bad host/x', 'invalid_sni_url']
+  ]) {
+    const r = exp.serialize(vless, 'shadowrocket', { sni: bad });
+    check(`manual SNI rejects ${bad.slice(0, 24)}`, !r.ok && r.error === expected, r.error || '');
+  }
+
   // --- Two independent serializers, one shared source ---
   check('serializers are independent (app-specific deep links)', sr.app === 'shadowrocket' && vb.app === 'v2box' && sr.deep_link !== vb.deep_link);
   check('serializers share the same validated source fields',
@@ -201,6 +228,10 @@ async function main() {
     index.indexOf('/config-export/index.js') < index.indexOf('/app.js'));
   check('responsive and hover styles exist', /\.match-grid\{/.test(css) && /button\.match-app\.active/.test(css) && /max-width:640px.*match-grid/.test(css));
   check('no credential is logged by the export UI', !/console\.(log|info)\(/.test(app.slice(matchPoint, matchPoint + 4000)));
+  check('manual SNI input is wired into export without persistence',
+    /id="match-sni"/.test(app) && /exporter\.serialize\(source, app, sni/.test(app) &&
+    !/localStorage\.setItem\([^)]*match-sni/.test(app));
+  check('UI explains that manual SNI does not enable TLS', /bật TLS/.test(app) && /Không TLS/.test(app));
 
   finish();
 }

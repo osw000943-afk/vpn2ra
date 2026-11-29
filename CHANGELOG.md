@@ -1,5 +1,21 @@
 # CHANGELOG.md
 
+## 2.3.4 — Giữ kết nối qua NAT, chỉnh SNI thủ công, ổn định
+
+### Fixed
+- Connection bị rớt sau NAT: heartbeat WS giảm 30s → 20s, luôn gửi ping trên socket OPEN (kể cả khi thiếu pong), và **byte thật cũng tính là còn sống** — không còn đóng nhầm kết nối đang có traffic chỉ vì client không trả lời control frame. Cấp 2 chu kỳ bỏ sót trước khi đóng. Idle timeout bị clamp ≥ 3× heartbeat.
+- Thêm TCP keepalive (`tcp_keepalive_ms`, default 20s) trên cả hai socket WS và trên socket mux public, thay vì hardcode 30s.
+- Port-mux: đóng symmetric cả hai chiều khi target đóng (`target close` → destroy client), tránh connection nửa mở.
+- Dashboard SSE: stream bị blackhole qua NAT không bao giờ bắn `onerror` → khi STALE thì đóng EventSource và fallback poll thay vì hiển thị số đông cứng.
+
+### Added
+- **Chỉnh SNI thủ công** trong “Khớp cài đặt”: dán URL (`https://host`) hoặc hostname; chỉ lấy hostname, bỏ scheme/path/port/userinfo, validate chặt (chặn private IP, host nghiên cứu API24, credential). Áp dụng cho VLESS/Trojan (thay tham số `sni`, giữ nguyên mọi tham số khác) và VMess (ghi `sni` vào JSON). Shadowsocks báo `sni_unsupported`. **Không tự bật TLS**; UI ghi rõ SNI có thể bị app bỏ qua khi TLS tắt.
+- Cấu hình mới: `TIKTUNNEL_TCP_KEEPALIVE_MS`, `TIKTUNNEL_SSE_HEARTBEAT_MS`; `wsStats()` trả `tcp_keepalive_ms`.
+- Test: config-export 81 checks (+14 SNI), vpn-architecture 30 checks (+7 keepalive/SSE).
+
+### Verified
+- `npm run test:all`: **362 checks PASS, 0 FAIL**.
+
 ## 2.3.3 — Tách vai trò VPS / website / client, chặn endpoint localhost
 
 ### Fixed

@@ -29,8 +29,9 @@ When TLS is disabled, the same mux serves plain VLESS TCP and plain HTTP; the UR
 | `ws_max_connections` | 2000 | Global open WSS connection cap |
 | `ws_max_connections_per_user` | 8 | Per-account cap |
 | `ws_handshake_timeout_ms` | 10000 | Upgrade deadline |
-| `ws_idle_timeout_ms` | 120000 | Idle connection close |
-| `ws_heartbeat_ms` | 30000 | Ping/pong liveness |
+| `ws_idle_timeout_ms` | 120000 | Idle connection close (clamped to ≥ 3× heartbeat) |
+| `ws_heartbeat_ms` | 20000 | Ping/pong liveness; pings are always sent on OPEN legs to refresh NAT bindings |
+| `tcp_keepalive_ms` | 20000 | TCP keepalive on client and upstream sockets |
 | `ws_queue_limit`, `ws_queue_bytes` | 64 / 1 MiB | Bounded pre-open queue |
 | `ws_flush_ms` | 2000 | Maximum delay before traffic is written to SQLite |
 

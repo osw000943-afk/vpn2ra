@@ -8,8 +8,8 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (base, urib) {
   'use strict';
 
-  function serialize(input) {
-    const prepared = base.prepare(input);
+  function serialize(input, opts) {
+    const prepared = base.prepare(input, opts);
     if (!prepared.ok) return prepared;
     const result = base.baseResult('shadowrocket', prepared);
     // Verified scheme already used by the existing TikTunnl import flow.

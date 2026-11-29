@@ -25,11 +25,11 @@
     v2box: { label: 'V2BOX', scheme: 'v2box://install-config?url=', serialize: v2box.serialize }
   };
 
-  function serialize(input, app) {
+  function serialize(input, app, opts) {
     const key = String(app || '').toLowerCase();
     const target = APPS[key];
     if (!target) return { ok: false, error: 'unsupported_app', reason: `Ứng dụng "${app}" không được hỗ trợ.` };
-    return target.serialize(input);
+    return target.serialize(input, opts);
   }
 
   return {

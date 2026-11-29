@@ -37,7 +37,9 @@ Force with `TIKTUNNEL_PUBLIC_TRANSPORT=ws|tcp` or the matching JSON key. `tls_en
 | `TIKTUNNEL_WS_PATH` | WebSocket path prefix (default `/vpn`) |
 | `TIKTUNNEL_WS_MAX_PAYLOAD` | max single frame, default 1 MiB |
 | `TIKTUNNEL_WS_MAX_CONNECTIONS`, `TIKTUNNEL_WS_MAX_CONNECTIONS_PER_USER` | connection caps |
-| `TIKTUNNEL_WS_IDLE_TIMEOUT_MS`, `TIKTUNNEL_WS_HEARTBEAT_MS` | liveness |
+| `TIKTUNNEL_WS_IDLE_TIMEOUT_MS`, `TIKTUNNEL_WS_HEARTBEAT_MS` | liveness (defaults 120000 / 20000 ms; heartbeat is clamped to ≤ idle/3) |
+| `TIKTUNNEL_TCP_KEEPALIVE_MS` | TCP keepalive on NAT-facing sockets, default 20000 ms |
+| `TIKTUNNEL_SSE_HEARTBEAT_MS` | dashboard SSE keep-alive comment, default 15000 ms |
 | `TIKTUNNEL_WS_FLUSH_MS` | upper bound for traffic DB flush |
 | `TIKTUNNEL_MUX_MAX_CONNECTIONS`, `TIKTUNNEL_MUX_CLASSIFY_TIMEOUT_MS` | mux limits |
 | `TIKTUNNEL_DB_PATH` | SQLite file |

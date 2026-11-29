@@ -33,6 +33,8 @@ const control = {
   publicTcpHost: envcfg.control.public_tcp_host,
   publicTcpPort: Number(envcfg.control.public_tcp_port || 23952),
   publicTransport: envcfg.control.public_transport,
+  tcpKeepAliveMs: Number(envcfg.control.tcp_keepalive_ms || 20000),
+  sseHeartbeatMs: Number(envcfg.control.sse_heartbeat_ms || 15000),
   cookieSecure: envcfg.control.cookie_secure === true,
   webEnabled: envcfg.control.web_enabled !== false
 };
@@ -2384,7 +2386,7 @@ function startSse(req, reply, s, intervalMs, producer) {
         raw.once('drain', () => { backpressure = false; });
       }
     } catch { close(); }
-  }, 15000);
+  }, control.sseHeartbeatMs);
   heartbeat.unref();
   req.raw.on('close', close);
   raw.on('error', close);
@@ -2706,8 +2708,9 @@ function wsStats() {
     max_connections: Number(control.ws_max_connections || 2000),
     max_connections_per_user: Number(control.ws_max_connections_per_user || 8),
     max_payload: Number(control.ws_max_payload || 1024 * 1024),
-    heartbeat_ms: Number(control.ws_heartbeat_ms || 30000),
-    idle_timeout_ms: Number(control.ws_idle_timeout_ms || 120000)
+    heartbeat_ms: WS_HEARTBEAT_MS,
+    idle_timeout_ms: WS_IDLE_MS,
+    tcp_keepalive_ms: control.tcpKeepAliveMs
   };
 }
 
@@ -2837,24 +2840,30 @@ function closeAllWs(reason = 'server_shutdown') {
   for (const pair of [...wsPairs]) closePair(pair, 1001, reason);
 }
 
+const WS_HEARTBEAT_MS = Math.max(1000, Number(control.ws_heartbeat_ms) || 20000);
+// Never let a misconfigured idle timeout kill a healthy connection before it
+// has had a chance to answer two heartbeats.
+const WS_IDLE_MS = Math.max(WS_HEARTBEAT_MS * 3, Number(control.ws_idle_timeout_ms) || 120000);
 const wsHeartbeat = setInterval(() => {
   const now = Date.now();
   for (const pair of [...wsPairs]) {
     if (pair.closed) continue;
-    if (now - pair.lastActivity > Number(control.ws_idle_timeout_ms || 120000)) {
+    if (now - pair.lastActivity > WS_IDLE_MS) {
       closePair(pair, 1001, 'idle_timeout');
       continue;
     }
     if (!pair.alive || !pair.upAlive) {
-      closePair(pair, 1001, 'heartbeat_timeout');
-      continue;
-    }
+      pair.heartbeatMisses = (pair.heartbeatMisses || 0) + 1;
+      if (pair.heartbeatMisses > 2) { closePair(pair, 1001, 'heartbeat_timeout'); continue; }
+    } else pair.heartbeatMisses = 0;
     pair.alive = false;
     pair.upAlive = false;
+    // Always probe an OPEN leg, including one whose previous pong is missing:
+    // these client->server frames refresh the NAT binding.
     try { if (pair.client.readyState === WebSocket.OPEN) pair.client.ping(); } catch {}
     try { if (pair.upstream.readyState === WebSocket.OPEN) pair.upstream.ping(); } catch {}
   }
-}, Number(control.ws_heartbeat_ms || 30000));
+}, WS_HEARTBEAT_MS);
 wsHeartbeat.unref();
 
 function bumpLiveTraffic(userId, up, down) {
@@ -3020,7 +3029,7 @@ app.server.on('upgrade', (req, socket, head) => {
     const pair = {
       id: ++wsSeq, client: ws, upstream: up, user, deviceId, sid,
       upBytes: 0, downBytes: 0, countedUp: 0, countedDown: 0,
-      alive: true, upAlive: true, closed: false,
+      alive: true, upAlive: true, closed: false, heartbeatMisses: 0,
       lastActivity: Date.now(), lastFlush: Date.now(), lastTrafficAt: 0,
       clientQueue: { items: [], bytes: 0 }, upQueue: { items: [], bytes: 0 },
       flushTimer: null, startedAt: Date.now(), remote
@@ -3029,7 +3038,12 @@ app.server.on('upgrade', (req, socket, head) => {
     wsPerUser.set(user.id, (wsPerUser.get(user.id) || 0) + 1);
     if (!activeWs.has(user.id)) activeWs.set(user.id, new Set());
     activeWs.get(user.id).add(pair);
-    try { ws._socket?.setNoDelay(true); up._socket?.setNoDelay(true); } catch {}
+    try {
+      ws._socket?.setNoDelay(true); up._socket?.setNoDelay(true);
+      // Keep the NAT-facing TCP socket warm even when the tunnel is idle.
+      ws._socket?.setKeepAlive(true, control.tcpKeepAliveMs);
+      up._socket?.setKeepAlive(true, control.tcpKeepAliveMs);
+    } catch {}
 
     const scheduleFlush = () => {
       if (pair.closed || pair.flushTimer) return;
@@ -3040,12 +3054,14 @@ app.server.on('upgrade', (req, socket, head) => {
       pair.flushTimer.unref();
     };
 
-    ws.on('pong', () => { pair.alive = true; pair.lastActivity = Date.now(); });
-    up.on('pong', () => { pair.upAlive = true; pair.lastActivity = Date.now(); });
+    ws.on('pong', () => { pair.alive = true; pair.heartbeatMisses = 0; pair.lastActivity = Date.now(); });
+    up.on('pong', () => { pair.upAlive = true; pair.heartbeatMisses = 0; pair.lastActivity = Date.now(); });
     ws.on('message', (d) => {
       if (pair.closed) return;
       const n = Buffer.isBuffer(d) ? d.length : Buffer.byteLength(String(d));
       pair.upBytes += n;
+      // Real traffic is liveness too; some clients do not answer WS pings.
+      pair.alive = true;
       pair.lastActivity = Date.now();
       pair.lastTrafficAt = Date.now();
       bumpLiveTraffic(user.id, n, 0);
@@ -3056,6 +3072,7 @@ app.server.on('upgrade', (req, socket, head) => {
       if (pair.closed) return;
       const n = Buffer.isBuffer(d) ? d.length : Buffer.byteLength(String(d));
       pair.downBytes += n;
+      pair.upAlive = true;
       pair.lastActivity = Date.now();
       pair.lastTrafficAt = Date.now();
       bumpLiveTraffic(user.id, 0, n);
@@ -3067,7 +3084,7 @@ app.server.on('upgrade', (req, socket, head) => {
       pair.lastActivity = Date.now();
       drainQueue(up, pair.clientQueue);
     });
-    ws.on('open', () => { drainQueue(ws, pair.upQueue); });
+    ws.on('open', () => { pair.alive = true; pair.lastActivity = Date.now(); drainQueue(ws, pair.upQueue); });
     ws.on('close', () => closePair(pair, 1000, 'client_closed'));
     up.on('close', () => closePair(pair, 1000, 'upstream_closed'));
     ws.on('error', () => closePair(pair, 1011, 'client_error'));

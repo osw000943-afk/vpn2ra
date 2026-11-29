@@ -29,7 +29,7 @@
     return found;
   }
 
-  function prepare(input) {
+  function prepare(input, opts = {}) {
     let raw = '';
     let profile = null;
     let meta = {};
@@ -67,12 +67,26 @@
     const uri = raw ? urib.renameShareUri(raw, checked.config.name || meta.name, parsed) : { ok: true, uri: urib.fromConfig(checked.config) };
     if (!uri.ok) return uri;
 
+    // Manual SNI is opt-in and never enables TLS by itself.
+    let finalUri = uri.uri;
+    let sniOverride = '';
+    if (opts && opts.sni) {
+      const normalized = validator.normalizeSniOverride(opts.sni);
+      if (!normalized.ok) return normalized;
+      const applied = urib.applySni(finalUri, normalized.host);
+      if (!applied.ok) return applied;
+      finalUri = applied.uri;
+      sniOverride = normalized.host;
+      checked.config.sni = normalized.host;
+    }
+
     return {
       ok: true,
       config: checked.config,
       meta,
       raw,
-      uri: uri.uri,
+      uri: finalUri,
+      sni_override: sniOverride,
       unsupported: detectUnsupported(profile)
     };
   }
@@ -93,6 +107,7 @@
       network: c.network,
       tls: c.tls,
       sni: c.sni,
+      sni_override: prepared.sni_override || '',
       http_host: c.host,
       path: c.path,
       uri: prepared.uri,

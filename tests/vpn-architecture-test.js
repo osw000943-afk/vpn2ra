@@ -91,7 +91,36 @@ async function main() {
   check('admin can start the VPN core through the allow-listed script',
     start.status === 200 && start.data.ok === true && start.data.action === 'start');
 
-  // --- 3. "Khớp cài đặt" uses the VPN server metadata, never the browser ---
+  // --- 3. Keepalive / NAT survival ---
+  const rt = envcfg.control;
+  check('TCP keepalive is configured below typical NAT timeouts',
+    Number(rt.tcp_keepalive_ms) > 0 && Number(rt.tcp_keepalive_ms) <= 30000, String(rt.tcp_keepalive_ms));
+  check('WS heartbeat is safely shorter than the idle timeout',
+    Number(rt.ws_heartbeat_ms) > 0 && Number(rt.ws_heartbeat_ms) * 3 <= Number(rt.ws_idle_timeout_ms),
+    `${rt.ws_heartbeat_ms} / ${rt.ws_idle_timeout_ms}`);
+  const mon = await api('/api/monitor/server', { cookie });
+  check('wsStats reports keepalive settings',
+    mon.status === 200 && Number(mon.data.ws?.tcp_keepalive_ms) === Number(rt.tcp_keepalive_ms) &&
+    Number(mon.data.ws?.heartbeat_ms) === Number(rt.ws_heartbeat_ms));
+  const hb = code.slice(code.indexOf('const wsHeartbeat'), code.indexOf('wsHeartbeat.unref()'));
+  const upOpen = code.indexOf("up.on('open'");
+  const clientMessages = code.slice(code.indexOf("ws.on('message'"), upOpen);
+  const upstreamMessages = code.slice(code.indexOf("up.on('message'"), upOpen);
+  check('heartbeat counts real traffic as liveness',
+    /pair\.alive = true/.test(clientMessages) && /pair\.upAlive = true/.test(upstreamMessages));
+  check('heartbeat keeps probing OPEN legs when a pong is missing',
+    /if \(!pair\.alive \|\| !pair\.upAlive\)/.test(hb) &&
+    /readyState === WebSocket\.OPEN\) pair\.client\.ping\(\)/.test(hb));
+  const muxCode = fs.readFileSync(path.join(ROOT, 'control', 'port-mux.js'), 'utf8');
+  check('port-mux uses configurable TCP keepalive',
+    /KEEPALIVE_MS/.test(muxCode) && !/setKeepAlive\(true, 30000\)/.test(muxCode));
+  const appNow = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
+  check('stale SSE streams are forcibly recovered',
+    /chip\.textContent = 'STALE'/.test(appNow) &&
+    /chip\.textContent = 'STALE'/.test(appNow) &&
+    /if \(es\) \{[\s\S]{0,120}es\.close\(\)/.test(appNow));
+
+  // --- 4. "Khớp cài đặt" uses the VPN server metadata, never the browser ---
   const f = cdb.listUsers().find((u) => !u.revoked_at);
   const fsess = cdb.openSession(f.id, 'friend');
   const servers = await api('/api/friend/servers', { cookie: `tiktunnel_session=${fsess.id}` });

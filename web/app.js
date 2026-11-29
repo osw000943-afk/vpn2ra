@@ -69,7 +69,7 @@ function randomId() {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
-const CLIENT_VERSION = '2.3.3';
+const CLIENT_VERSION = '2.3.4';
 function deviceId() {
   let id = localStorage.getItem('tiktunnel_device_id');
   if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
@@ -407,10 +407,16 @@ function streamOrFallback(url, onUpdate, intervalMs = 2000, fallbackUrl = null) 
   };
   const staleTimer = setInterval(() => {
     if (stopped || !lastUpdateMs) return;
+    if (Date.now() - lastUpdateMs <= Math.max(6000, intervalMs * 3)) return;
     const chip = document.getElementById('live-chip');
-    if (chip && Date.now() - lastUpdateMs > Math.max(6000, intervalMs * 3)) {
-      chip.classList.add('off');
-      chip.textContent = 'STALE';
+    if (chip) { chip.classList.add('off'); chip.textContent = 'STALE'; }
+    // A half-open stream behind NAT may never fire onerror. Force recovery so
+    // the dashboard does not show frozen data as if it were live.
+    if (es) {
+      try { es.close(); } catch {}
+      es = null;
+      failures++;
+      startPoll();
     }
   }, intervalMs);
   connect();
@@ -889,10 +895,14 @@ async function friendView() {
         <li>Nếu bật VPN là mất hết mạng, thử nút <b>“Dùng IP”</b> ở trên — vẫn giữ Host header đúng.</li></ol>
         <p class="sub warn-note">Mình test từ server bằng socks client thành công; lỗi “mất hết mạng” thường nằm ở cài đặt Route/DNS của Shadowrocket trên iPhone, không phải endpoint.</p></div>
       <div class="card"><div class="live-head"><h2>Khớp cài đặt</h2><span class="sub">iOS · dùng chung cấu hình server ở trên</span></div>
-        <p class="sub">Chọn server rồi chọn ứng dụng để xuất cấu hình thật. Không đổi UUID, host, port, network, TLS, SNI, path hay Host header; không tự bật TLS khi cấu hình gốc không dùng TLS.</p>
+        <p class="sub">Chọn server rồi chọn ứng dụng để xuất cấu hình thật. Không đổi UUID, host, port, network, TLS, path hay Host header. SNI chỉ đổi khi bạn chủ động nhập bên dưới; không tự bật TLS.</p>
         <p class="sub">Nguồn: VPN Core <span class="mono">${esc(d.vpn_server?.string || '—')}</span>${d.vpn_server?.private_host ? ' <span class="pill bad">endpoint localhost/LAN — client bên ngoài không dùng được</span>' : ''}</p>
         <label class="sub" for="match-server">Server cần xuất</label>
         <select id="match-server" style="margin-top:6px">${d.servers.map((s, i) => `<option value="${i}">${esc(s.server_name || s.name)}</option>`).join('')}</select>
+        <details class="adv"><summary>Chỉnh SNI thủ công (nâng cao)</summary>
+          <p class="sub">Dán URL (<span class="mono">https://vpn.example.com</span>) hoặc chỉ hostname. Chỉ phần hostname được dùng làm SNI; scheme, path, port và thông tin xác thực trong URL bị bỏ qua. Không gửi URL này đi đâu và không lưu vào máy.</p>
+          <input id="match-sni" type="text" placeholder="https://vpn.example.com" autocomplete="off" spellcheck="false">
+          <p class="sub">Một số ứng dụng bỏ qua SNI nếu cấu hình gốc đang tắt TLS — giá trị TLS không bị thay đổi.</p></details>
         <div class="match-grid">
           <button class="ghost match-app" data-match="shadowrocket" type="button"><span class="app-icon sr">SR</span><span><b>Shadowrocket</b><small>Xuất share link, mở bằng shadowrocket://add/… hoặc copy/file.</small></span></button>
           <button class="ghost match-app" data-match="v2box" type="button"><span class="app-icon v2">V2</span><span><b>V2BOX</b><small>Xuất share link, mở bằng v2box://install-config?url=… hoặc copy/file.</small></span></button>
@@ -941,6 +951,7 @@ async function friendView() {
             <div class="sub" style="margin-top:6px">${esc(r.server)}:${r.port}${r.sni ? ' · SNI ' + esc(r.sni) : ''}${r.http_host ? ' · Host ' + esc(r.http_host) : ''}${r.path ? ' · Path ' + esc(r.path) : ''}</div>
             <div class="mono">${esc(r.uri)}</div>
             ${r.unsupported.length ? `<p class="sub warn-note">Share link không giữ được: ${esc(r.unsupported.join(', '))}.</p>` : ''}
+            ${r.sni_override ? `<p class="sub">SNI thủ công: <b>${esc(r.sni_override)}</b>${r.tls ? '' : ' · TLS vẫn tắt theo cấu hình gốc; app có thể bỏ qua SNI.'}</p>` : ''}
             <p class="sub">QR: ${esc(r.qr.reason)}</p>
             <div class="row"><button class="small" data-match-copy>Sao chép link</button><button class="ghost small" data-match-open>Mở ${esc(appName)}</button><button class="ghost small" data-match-file>Tải file</button></div></div>`;
           matchResult.querySelector('[data-match-copy]').onclick = () => { copy(r.uri); toast('Đã copy link cấu hình'); };
@@ -972,7 +983,9 @@ async function friendView() {
           b.innerHTML = '<span class="app-icon sr">…</span><span><b>Đang tạo…</b><small>Đọc cấu hình server hiện tại</small></span>';
           try {
             await new Promise(resolve => setTimeout(resolve, 120));
-            renderMatch(exporter.serialize(source, app), app);
+            const sniInput = document.getElementById('match-sni');
+            const sni = sniInput ? sniInput.value.trim() : '';
+            renderMatch(exporter.serialize(source, app, sni ? { sni } : {}), app);
           } catch (e) {
             matchResult.innerHTML = `<p class="sub warn-note">${esc(e.message || 'Lỗi khi xuất cấu hình')}</p>`;
           } finally {

@@ -101,5 +101,31 @@
     };
   }
 
-  return { validate, fail, isPrivateHost, SUPPORTED_PROTOCOLS, SUPPORTED_NETWORKS, RESEARCH_ONLY_HOSTS, UUID_RE };
+  // Accept either a bare hostname or a pasted URL, but keep ONLY the hostname.
+  // Scheme, path, query, fragment and credentials are discarded, never emitted.
+  function normalizeSniOverride(value) {
+    const raw = String(value == null ? '' : value).trim();
+    if (!raw) return fail('empty_sni', 'Chưa nhập SNI.');
+    if (raw.length > 253) return fail('invalid_sni', 'SNI quá dài (tối đa 253 ký tự).');
+    let host = raw;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+      let parsed;
+      try { parsed = new URL(raw); }
+      catch { return fail('invalid_sni_url', 'URL không hợp lệ.'); }
+      if (parsed.username || parsed.password) {
+        return fail('credentials_in_sni_url', 'URL chứa username/password; chỉ được dán hostname hoặc URL thường.');
+      }
+      host = parsed.hostname;
+    }
+    host = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host || host.includes('..') || !/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])$/.test(host)) {
+      return fail('invalid_sni', 'SNI phải là hostname hợp lệ (không có port, path, @, ? hoặc #).');
+    }
+    if (isPrivateHost(host)) return fail('private_sni', 'SNI không được là localhost/private IP.');
+    if (RESEARCH_ONLY_HOSTS.has(host)) return fail('research_only_sni', 'Không dùng host nghiên cứu API24 làm SNI.');
+    return { ok: true, host };
+  }
+
+  return { validate, fail, isPrivateHost, normalizeSniOverride,
+    SUPPORTED_PROTOCOLS, SUPPORTED_NETWORKS, RESEARCH_ONLY_HOSTS, UUID_RE };
 });

@@ -156,8 +156,39 @@
     return `${protocol}://${auth}@${server}:${port}?${q.join('&')}${name ? '#' + name : ''}`;
   }
 
+  // Rewrite only the sni parameter. All other query parameters (including
+  // unknown ones) keep their original bytes; nothing is reserialised.
+  function setQueryParam(uri, key, value) {
+    const s = String(uri || '');
+    const hashIdx = s.indexOf('#');
+    const head = hashIdx >= 0 ? s.slice(0, hashIdx) : s;
+    const fragment = hashIdx >= 0 ? s.slice(hashIdx) : '';
+    const qIdx = head.indexOf('?');
+    const base = qIdx >= 0 ? head.slice(0, qIdx) : head;
+    const query = qIdx >= 0 ? head.slice(qIdx + 1) : '';
+    const replacement = `${key}=${encodeURIComponent(value)}`;
+    const pattern = new RegExp(`(^|&)${key}=[^&]*`);
+    const nextQuery = pattern.test(query) ? query.replace(pattern, `$1${replacement}`)
+      : (query ? `${query}&${replacement}` : replacement);
+    return `${base}?${nextQuery}${fragment}`;
+  }
+
+  function applySni(uri, host) {
+    const info = parseShareUri(uri);
+    if (!info.ok) return info;
+    if (info.config.protocol === 'shadowsocks') {
+      return fail('sni_unsupported', 'Shadowsocks không có SNI; không thể áp dụng tuỳ chỉnh này.');
+    }
+    if (info.kind === 'vmess-json') {
+      const obj = { ...(info.original || {}) };
+      obj.sni = String(host);
+      return { ok: true, uri: `vmess://${b64(JSON.stringify(obj))}` };
+    }
+    return { ok: true, uri: setQueryParam(uri, 'sni', host) };
+  }
+
   return {
     fail, encodeName, decodeName, b64, b64url, unb64, hostSegment,
-    parseShareUri, renameShareUri, fromConfig
+    parseShareUri, renameShareUri, fromConfig, setQueryParam, applySni
   };
 });

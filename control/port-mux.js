@@ -31,6 +31,7 @@ const MAX_CONNECTIONS = Number(cfg.mux_max_connections || 4000);
 const CLASSIFY_TIMEOUT = Number(cfg.mux_classify_timeout_ms || 5000);
 const IDLE_TIMEOUT = Number(cfg.mux_idle_timeout_ms || 0);
 const FLUSH_MS = 2000;
+const KEEPALIVE_MS = Number(cfg.tcp_keepalive_ms || 20000);
 const SOCKET_HWM = Number(cfg.mux_socket_high_water_mark || 64 * 1024);
 const STATUS_FILE = path.join(cdb.ROOT, 'logs', 'mux-status.json');
 
@@ -177,8 +178,8 @@ function pipe(client, decision, meta = {}) {
   }
   target.setNoDelay(true);
   client.setNoDelay(true);
-  target.setKeepAlive(true, 30000);
-  client.setKeepAlive(true, 30000);
+  target.setKeepAlive(true, KEEPALIVE_MS);
+  client.setKeepAlive(true, KEEPALIVE_MS);
   if (IDLE_TIMEOUT > 0) {
     client.setTimeout(IDLE_TIMEOUT, () => { try { client.destroy(); } catch {} });
     target.setTimeout(IDLE_TIMEOUT, () => { try { target.destroy(); } catch {} });
@@ -186,7 +187,9 @@ function pipe(client, decision, meta = {}) {
   const done = () => { try { target.destroy(); } catch {} };
   client.once('close', done);
   client.once('error', done);
-  target.once('error', () => client.destroy());
+  const doneClient = () => { try { client.destroy(); } catch {} };
+  target.once('close', doneClient);
+  target.once('error', doneClient);
   if (kind === 'http') httpCount++;
   else if (kind === 'vless') vlessCount++;
   else unknownCount++;

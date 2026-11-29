@@ -121,7 +121,10 @@ const control = {
   ws_handshake_timeout_ms: num(env.TIKTUNNEL_WS_HANDSHAKE_TIMEOUT_MS || fileControl.ws_handshake_timeout_ms, 10000),
   ws_queue_limit: num(env.TIKTUNNEL_WS_QUEUE_LIMIT || fileControl.ws_queue_limit, 64),
   ws_queue_bytes: num(env.TIKTUNNEL_WS_QUEUE_BYTES || fileControl.ws_queue_bytes, 1024 * 1024),
-  ws_heartbeat_ms: num(env.TIKTUNNEL_WS_HEARTBEAT_MS || fileControl.ws_heartbeat_ms, 30000),
+  ws_heartbeat_ms: num(env.TIKTUNNEL_WS_HEARTBEAT_MS || fileControl.ws_heartbeat_ms, 20000),
+  // TCP keepalive on the NAT-facing sockets, in addition to WS pings.
+  tcp_keepalive_ms: num(env.TIKTUNNEL_TCP_KEEPALIVE_MS || fileControl.tcp_keepalive_ms, 20000),
+  sse_heartbeat_ms: num(env.TIKTUNNEL_SSE_HEARTBEAT_MS || fileControl.sse_heartbeat_ms, 15000),
   ws_flush_ms: num(env.TIKTUNNEL_WS_FLUSH_MS || fileControl.ws_flush_ms, 2000),
   gaming_mtu: num(env.TIKTUNNEL_GAMING_MTU || fileControl.gaming_mtu, 1280),
   default_quota_gb: num(env.TIKTUNNEL_DEFAULT_QUOTA_GB || fileControl.default_quota_gb, 0),
