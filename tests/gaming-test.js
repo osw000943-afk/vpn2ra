@@ -38,7 +38,8 @@ async function main() {
   check('gaming profile endpoint works', prof.status === 200 && p.ok === true);
   const out = p.config?.outbounds?.[0] || {};
   check('outbound uses xudp for game UDP packets', out.packet_encoding === 'xudp');
-  check('outbound resolves game hosts as IPv4 only', out.domain_strategy === 'ipv4_only');
+  check('outbound resolves game hosts via local IPv4 DNS',
+    out.domain_resolver === 'local-dns' && p.config?.dns?.strategy === 'ipv4_only');
   check('outbound keeps the account UUID', out.uuid === cdb.getVpnClient(user.id).uuid);
   check('tun MTU comes from gaming config', p.config?.inbounds?.[0]?.mtu === Number(envcfg.control.gaming_mtu),
     `mtu=${p.config?.inbounds?.[0]?.mtu}`);
@@ -72,6 +73,12 @@ async function main() {
   check('server list has uset and gaming nodes', servers.status === 200 &&
     servers.data.servers?.map((x) => x.id).join(',') === 'uset,gaming');
   check('server list never selects api24', !JSON.stringify(servers.data.servers || []).includes('api24-normal-alisg.tiktokv.com'));
+  check('server list offers IPv4 fallback URI',
+    servers.data.servers?.every((x) => {
+      if (!x.uri_ip) return false;
+      const u = new URL(x.uri_ip);
+      return u.searchParams.get('type') !== 'ws' || u.searchParams.get('host') === envcfg.control.public_tcp_host;
+    }));
 
   const full = await api('/api/vpn/config', { cookie });
   const dnsServers = full.data.full_tunnel?.dns?.servers || [];

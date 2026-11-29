@@ -295,25 +295,27 @@ async function checkPublicEndpoint(token, uuid) {
   return value;
 }
 
-function vlessUri(u, deviceId = null) {
+function vlessUri(u, deviceId = null, opts = {}) {
   const v = cdb.getVpnClient(u.id);
   const s = cdb.getSubscription(u.id);
   if (!v || !s) return null;
-  const name = encodeURIComponent(u.display_name);
+  const name = encodeURIComponent(opts.label || u.display_name);
   const ep = publicEndpoint();
+  const server = opts.server || ep.host;
   if (ep.transport === 'tcp') {
-    return `vless://${v.uuid}@${ep.host}:${ep.port}?encryption=none&type=tcp&security=none#${name}`;
+    return `vless://${v.uuid}@${server}:${ep.port}?encryption=none&flow=none&type=tcp&security=none#${name}`;
   }
   const pathValue = s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : '');
   const q = [
     'encryption=none',
+    'flow=none',
     'type=ws',
     `path=${encodeURIComponent(pathValue)}`,
     `host=${ep.host}`
   ];
   if (ep.tls) q.push('security=tls', `sni=${ep.sni}`);
   else q.push('security=none');
-  return `vless://${v.uuid}@${ep.host}:${ep.port}?${q.join('&')}#${name}`;
+  return `vless://${v.uuid}@${server}:${ep.port}?${q.join('&')}#${name}`;
 }
 
 
@@ -372,13 +374,13 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
     ? {
         type: 'vless', tag: 'proxy',
         server: ep.host, server_port: ep.port,
-        uuid: v.uuid, flow: '', packet_encoding: 'xudp',
+        uuid: v.uuid, flow: '', packet_encoding: 'xudp', domain_resolver: 'local-dns',
         ...tfoFields
       }
     : {
         type: 'vless', tag: 'proxy',
         server: ep.host, server_port: ep.port,
-        uuid: v.uuid, flow: '', packet_encoding: 'xudp',
+        uuid: v.uuid, flow: '', packet_encoding: 'xudp', domain_resolver: 'local-dns',
         transport: {
           type: 'ws',
           path: s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
@@ -458,7 +460,7 @@ function buildGamingProfile(u, deviceId = null, opts = {}) {
     server: ep.host, server_port: ep.port,
     uuid: v.uuid, flow: '',
     packet_encoding: 'xudp',
-    domain_strategy: 'ipv4_only',
+    domain_resolver: 'local-dns',
     ...(enableTfo ? { tcp_fast_open: true } : {})
   };
   if (!tcp) {
@@ -471,7 +473,7 @@ function buildGamingProfile(u, deviceId = null, opts = {}) {
   }
   const config = {
     log: { level: 'warn', timestamp: true },
-    dns: { servers: [{ type: 'local', tag: 'local-dns' }], final: 'local-dns' },
+    dns: { strategy: 'ipv4_only', servers: [{ type: 'local', tag: 'local-dns' }], final: 'local-dns' },
     inbounds: [{
       type: 'tun', tag: 'tun-in',
       address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
@@ -1298,6 +1300,8 @@ app.get('/api/friend/servers', async (req, reply) => {
   if (!accountReady(u)) return reply.code(403).send({ ok: false, error: 'account_not_ready' });
   const s = cdb.getSubscription(u.id);
   const uri = vlessUri(u, req.query.device);
+  const ipv4 = await publicIPv4ForEndpoint();
+  const uriIp = ipv4 ? vlessUri(u, req.query.device, { server: ipv4, label: `${u.display_name} (IP)` }) : null;
   const endpointCheck = s ? await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid) : null;
   const full = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   const gaming = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
@@ -1306,16 +1310,26 @@ app.get('/api/friend/servers', async (req, reply) => {
     endpoint_check: endpointCheck,
     servers: [
       { id: 'uset', name: 'uset', label: 'Tài khoản chính', kind: 'main', ready: !!uri && !!full,
-        uri, profile: full?.config || null, meta: full?.meta || null,
-        link: uri ? `shadowrocket://add/${uri}` : null },
+        uri, uri_ip: uriIp, profile: full?.config || null, meta: full?.meta || null,
+        link: uri ? `shadowrocket://add/${uri}` : null,
+        link_ip: uriIp ? `shadowrocket://add/${uriIp}` : null },
       { id: 'gaming', name: 'gaming', label: 'Gaming · UDP-first', kind: 'gaming', ready: !!uri && !!gaming,
-        uri, profile: gaming?.config || null, meta: gaming?.meta || null,
-        link: uri ? `shadowrocket://add/${uri}` : null }
+        uri, uri_ip: uriIp, profile: gaming?.config || null, meta: gaming?.meta || null,
+        link: uri ? `shadowrocket://add/${uri}` : null,
+        link_ip: uriIp ? `shadowrocket://add/${uriIp}` : null }
     ],
     note: 'Hai node dùng chung UUID/endpoint; gaming chỉ đổi cấu hình client (xudp, IPv4, MTU, LAN direct). Không tạo server vật lý mới và không hứa tốc độ cố định.'
   });
 });
 
+async function publicIPv4ForEndpoint() {
+  const ep = publicEndpoint();
+  if (net.isIP(ep.host) === 4) return ep.host;
+  try {
+    const ips = await dns.promises.resolve4(ep.host);
+    return ips.find((ip) => !isPrivateIPv4(ip)) || null;
+  } catch { return null; }
+}
 function isPrivateIPv4(ip) {
   return /^127\./.test(ip) || /^10\./.test(ip) || /^192\.168\./.test(ip)
     || /^169\.254\./.test(ip) || /^0\./.test(ip)
@@ -1521,6 +1535,7 @@ app.get('/api/friend/import', async (req, reply) => {
   const remark = String(u.display_name || u.username).replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) || 'TikTunnel';
   const serverReady = processAlive(readPid('sing-box.pid'));
   const endpointCheck = await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid);
+  const ipv4 = await publicIPv4ForEndpoint();
   cdb.securityEvent('friend', 'import_link_issued', String(u.id), clientIp(req), `mode=${control.vpn_mode} endpoint_ok=${endpointCheck.ok}`);
   return reply.header('Cache-Control', 'no-store').send({
     ok: true,
@@ -1530,6 +1545,7 @@ app.get('/api/friend/import', async (req, reply) => {
     ready: serverReady && cdb.activeVpnUsers().some((x) => x.id === u.id),
     remaining_bytes: Math.max(0, (u.quota_bytes || 0) - (u.used_upload || 0) - (u.used_download || 0)),
     uri,
+    uri_ip: ipv4 ? vlessUri(u, deviceId, { server: ipv4, label: `${u.display_name} (IP)` }) : null,
     subscription_url: subUrl,
     links: {
       node: `shadowrocket://add/${uri}`,

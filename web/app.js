@@ -761,7 +761,9 @@ async function friendView() {
       <div class="row"><button id="one-tap" ${ready ? '' : 'disabled'}>Add to Shadowrocket</button>
       <button class="ghost" id="add-node" ${ready ? '' : 'disabled'}>Thêm 1 node</button></div>
       <p class="sub">Sẽ mở Shadowrocket và chờ bạn xác nhận thêm server. Chưa coi là thành công cho tới khi bạn xác nhận trong app.</p>
-      <div class="row"><button class="ghost" id="copy-uri">Copy VLESS URI</button>
+      <p class="sub warn-note">Bật VPN mà mất hết mạng: đặt <b>Route = Global</b>, <b>DNS = Remote DNS</b>, tắt IPv6, MTU 1380. Nếu vẫn lỗi, bấm <b>Add bằng IP</b> để tránh lỗi phân giải trên iPhone.</p>
+      <div class="row">      <button class="ghost" id="copy-uri">Copy VLESS URI</button>
+      ${i.uri_ip ? `<button class="ghost" id="add-ip">Add bằng IP</button>` : ''}
       <a class="btn ghost" href="${esc(i.fallback.open_url)}" target="_blank" rel="noopener">Mở subscription URL</a>
       <a class="btn ghost" href="${esc(i.fallback.file_url)}">Tải file .txt</a>
       <a class="btn ghost" href="/plan-check">Kiểm tra gói cước / TikTok</a></div>
@@ -780,6 +782,7 @@ async function friendView() {
         document.getElementById('one-tap').onclick = () => tap(i.links.subscription);
         document.getElementById('add-node').onclick = () => tap(i.links.node);
         document.getElementById('copy-uri').onclick = () => copy(i.uri);
+        document.getElementById('add-ip') && (document.getElementById('add-ip').onclick = () => openDeepLink(`shadowrocket://add/${i.uri_ip}`));
       } };
   }
 
@@ -797,8 +800,15 @@ async function friendView() {
         <button data-srv-add="${i}" ${s.ready ? '' : 'disabled'}>Add ${esc(s.name)}</button>
         <button class="ghost" data-srv-profile="${i}" ${s.profile ? '' : 'disabled'}>Tải profile</button>
         <button class="ghost" data-srv-copy="${i}" ${s.uri ? '' : 'disabled'}>Copy URI</button>
+        ${s.uri_ip ? `<button class="ghost" data-srv-ip="${i}">Dùng IP (tránh lỗi DNS/iPhone)</button>` : ''}
       </div></div>`).join('');
     return { html: `${ec && !ec.ok ? `<div class="diag-item"><div class="diag-head"><span class="pill warn">ENDPOINT</span><b>${esc(ec.endpoint)}</b></div><p>${esc(ec.reason)}</p><p class="sub">${esc(ec.fix || '')}</p></div>` : ''}
+      <div class="card"><h2>Cấu hình Shadowrocket quan trọng</h2>
+        <ol class="steps"><li>Import node → mở node → <b>Route: Global</b> (không dùng Direct mặc định).</li>
+        <li><b>DNS: Remote DNS</b> hoặc bật “Use Remote DNS”; tắt IPv6 nếu iPhone đang thử IPv6 trước.</li>
+        <li>Đặt <b>MTU = 1380</b> trong Settings → General nếu web treo sau khi kết nối.</li>
+        <li>Nếu bật VPN là mất hết mạng, thử nút <b>“Dùng IP”</b> ở trên — vẫn giữ Host header đúng.</li></ol>
+        <p class="sub warn-note">Mình test từ server bằng socks client thành công; lỗi “mất hết mạng” thường nằm ở cài đặt Route/DNS của Shadowrocket trên iPhone, không phải endpoint.</p></div>
       ${cards}<p class="sub">${esc(d.note || '')}</p>`,
       after: () => {
         document.querySelectorAll('[data-srv-add]').forEach(b => b.onclick = () => {
@@ -815,6 +825,11 @@ async function friendView() {
           setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         });
         document.querySelectorAll('[data-srv-copy]').forEach(b => b.onclick = () => copy(d.servers[Number(b.dataset.srvCopy)]?.uri || ''));
+        document.querySelectorAll('[data-srv-ip]').forEach(b => b.onclick = () => {
+          const s = d.servers[Number(b.dataset.srvIp)];
+          if (!s?.link_ip) { toast('Không phân giải được IPv4 công khai'); return; }
+          openDeepLink(s.link_ip); toast(`Đang mở Shadowrocket để thêm ${s.name} bằng IP`);
+        });
       } };
   }
 

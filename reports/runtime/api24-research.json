@@ -1,7 +1,7 @@
 {
   "branch": "api24",
-  "measured_at": "2026-11-29T12:46:15.212Z",
-  "duration_ms": 77,
+  "measured_at": "2026-11-29T13:07:06.325Z",
+  "duration_ms": 307,
   "config": {
     "enabled": true,
     "host": "api24-normal-alisg.tiktokv.com",
@@ -30,19 +30,19 @@
     "443": {
       "ok": true,
       "port": 443,
-      "ms": 5.15,
+      "ms": 3.89,
       "error": null
     },
     "port_80": {
       "ok": true,
       "port": 80,
-      "ms": 5.21,
+      "ms": 4.25,
       "error": null
     }
   },
   "tls": {
     "ok": true,
-    "ms": 40.68,
+    "ms": 18.01,
     "protocol": "TLSv1.3",
     "alpn": "h2",
     "authorized": true,
@@ -65,43 +65,43 @@
   },
   "http1": {
     "ok": true,
-    "ms": 53.34,
+    "ms": 57.27,
     "path": "/",
     "http_version": "1.1",
     "status": 404,
     "server": "cloudflare",
-    "cf_ray": "a621b6d0fe12f910-SIN",
+    "cf_ray": "a621d55c3b94f910-SIN",
     "content_type": "text/html",
     "alt_svc": "h3=\":443\"; ma=86400"
   },
   "http2": {
     "ok": true,
-    "ms": 51.93,
+    "ms": 84.89,
     "path": "/",
     "status": 404,
     "server": "cloudflare",
-    "cf_ray": "a621b6d1090bfcea-SIN",
+    "cf_ray": "a621d55c496a4008-SIN",
     "content_type": "text/html",
     "alt_svc": "h3=\":443\"; ma=86400"
   },
   "websocket": {
     "root": {
       "ok": true,
-      "ms": 53.35,
+      "ms": 82.36,
       "path": "/",
       "status": 404,
       "upgraded": false,
       "server": "cloudflare",
-      "cf_ray": "a621b6d10dc3ab67-SIN"
+      "cf_ray": "a621d55c4cb4ab67-SIN"
     },
     "vpn_path": {
       "ok": true,
-      "ms": 43.58,
+      "ms": 38.63,
       "path": "/vpn",
       "status": 404,
       "upgraded": false,
       "server": "cloudflare",
-      "cf_ray": "a621b6d0f9a8b954-SIN"
+      "cf_ray": "a621d55c39d7fd90-SIN"
     }
   },
   "classification": {
