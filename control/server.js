@@ -639,6 +639,22 @@ app.get('/app.js', readStatic('app.js', 'application/javascript; charset=utf-8')
 app.get('/boot-guard.js', readStatic('boot-guard.js', 'application/javascript; charset=utf-8'));
 app.get('/plan-check', readStatic('plan-check.html', 'text/html; charset=utf-8'));
 app.get('/plan-check.js', readStatic('plan-check.js', 'application/javascript; charset=utf-8'));
+// Static, browser-side config serializers. Allow-listed files only: this adds
+// no API route, accepts no user input in paths and exposes no server secrets.
+const CONFIG_EXPORT_FILES = new Set([
+  'index.js', 'config-validator.js', 'uri-builder.js',
+  'base-serializer.js', 'shadowrocket-serializer.js', 'v2box-serializer.js'
+]);
+app.get('/config-export/:file', (req, reply) => {
+  if (!control.webEnabled) return reply.code(404).send({ ok: false, error: 'web_disabled' });
+  const name = String(req.params.file || '');
+  if (!CONFIG_EXPORT_FILES.has(name)) return reply.code(404).send({ ok: false, error: 'not_found' });
+  let body;
+  try { body = fs.readFileSync(path.join(ROOT, 'config-export', name)); }
+  catch { return reply.code(404).send({ ok: false, error: 'not_found' }); }
+  return reply.header('Cache-Control', 'no-store, max-age=0')
+    .type('application/javascript; charset=utf-8').send(body);
+});
 app.get('/health', async () => ({
   ok: true,
   service: 'tiktunnel-control',

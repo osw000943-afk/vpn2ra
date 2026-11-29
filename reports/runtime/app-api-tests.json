@@ -117,7 +117,7 @@
   {
     "name": "metrics used_bytes includes the injected real DB traffic",
     "status": "PASS",
-    "detail": "275486287 >= 275292895"
+    "detail": "284154311 >= 283960919"
   },
   {
     "name": "metrics overhead is tracked separately",

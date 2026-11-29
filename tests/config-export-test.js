@@ -1,0 +1,208 @@
+'use strict';
+
+/* Unit tests for config-export/ serializers and the "Khớp cài đặt" UI wiring. */
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const exp = require('../config-export');
+const cdb = require('../control/db');
+
+const ROOT = cdb.ROOT;
+const UUID = 'b831381d-6324-4d53-ad4f-8cda48b30811';
+const UUID2 = 'a831381d-6324-4d53-ad4f-8cda48b30811';
+const results = [];
+function check(name, cond, detail = '') {
+  results.push({ name, ok: !!cond });
+  console.log(`${cond ? 'PASS' : 'FAIL'}   ${name}${detail ? ' — ' + detail : ''}`);
+  return !!cond;
+}
+function source(overrides = {}) {
+  return {
+    id: 'gaming', server_name: 'Gaming', server_type: 'gaming', kind: 'gaming',
+    uri: exp.uri.fromConfig({
+      protocol: 'vless', uuid: UUID, server: '127.0.0.1', port: 23952,
+      network: 'tcp', tls: false, name: 'Gaming', ...overrides
+    }),
+    profile: null
+  };
+}
+function decodeVMess(uri) {
+  return JSON.parse(exp.uri.unb64(uri.slice('vmess://'.length)));
+}
+
+async function main() {
+  console.log('=== Config export (Shadowrocket / V2BOX) ===');
+
+  // --- VLESS valid, current plaintext TCP config ---
+  const vless = source();
+  for (const app of ['shadowrocket', 'v2box']) {
+    const r = exp.serialize(vless, app);
+    check(`[${app}] VLESS TCP config is accepted`, r.ok && r.protocol === 'vless' && r.network === 'tcp', r.error || '');
+    check(`[${app}] TLS is not invented when source has no TLS`, r.ok && r.tls === false && !/security=tls/.test(r.uri));
+    check(`[${app}] UUID / host / port are preserved`, r.ok && r.uri.includes(UUID) && r.server === '127.0.0.1' && r.port === 23952);
+    check(`[${app}] display name comes from server metadata`, r.ok && r.server_name === 'Gaming' && r.uri.endsWith('#Gaming'));
+  }
+
+  // --- WebSocket + TLS: SNI, Host and path survive ---
+  const ws = {
+    ...source(),
+    uri: exp.uri.fromConfig({
+      protocol: 'vless', uuid: UUID2, server: 'vpn.example.com', port: 443,
+      network: 'ws', tls: true, sni: 'vpn.example.com', host: 'vpn.example.com',
+      path: '/vpn/token.device', name: 'Gaming'
+    })
+  };
+  for (const app of ['shadowrocket', 'v2box']) {
+    const r = exp.serialize(ws, app);
+    check(`[${app}] WebSocket/TLS VLESS config is accepted`, r.ok && r.network === 'ws' && r.tls === true);
+    check(`[${app}] SNI preserved`, r.ok && r.sni === 'vpn.example.com' && r.uri.includes('sni=vpn.example.com'));
+    check(`[${app}] HTTP Host preserved`, r.ok && r.http_host === 'vpn.example.com' && r.uri.includes('host=vpn.example.com'));
+    check(`[${app}] path preserved`, r.ok && r.path === '/vpn/token.device' && r.uri.includes('path=%2Fvpn%2Ftoken.device'));
+  }
+
+  // --- VMess valid ---
+  const vmessUri = exp.uri.fromConfig({
+    protocol: 'vmess', uuid: UUID, server: 'vm.example.com', port: 443,
+    network: 'ws', tls: true, sni: 'vm.example.com', host: 'vm.example.com',
+    path: '/vmess', name: 'VMess node'
+  });
+  check('VMess source is a valid base64 JSON share link', decodeVMess(vmessUri).id === UUID);
+  const vmess = { id: 'vmess', server_name: 'VMess node', server_type: 'main', uri: vmessUri };
+  for (const app of ['shadowrocket', 'v2box']) {
+    const r = exp.serialize(vmess, app);
+    check(`[${app}] VMess config is accepted`, r.ok && r.protocol === 'vmess');
+    check(`[${app}] VMess fields survive re-encoding`,
+      r.ok && (() => { const o = decodeVMess(r.uri); return o.id === UUID && o.net === 'ws' && o.tls === 'tls' && o.sni === 'vm.example.com' && o.host === 'vm.example.com' && o.path === '/vmess' && o.ps === 'VMess node'; })());
+  }
+
+  // --- Trojan valid ---
+  const trojanUri = exp.uri.fromConfig({
+    protocol: 'trojan', password: 'p@ss:word#1', server: 'tr.example.com', port: 443,
+    network: 'tcp', tls: true, sni: 'tr.example.com', name: 'Trojan node'
+  });
+  for (const app of ['shadowrocket', 'v2box']) {
+    const r = exp.serialize({ server_name: 'Trojan node', uri: trojanUri }, app);
+    check(`[${app}] Trojan config is accepted`, r.ok && r.protocol === 'trojan' && r.uri.startsWith('trojan://'));
+    check(`[${app}] Trojan TLS/SNI preserved`, r.ok && r.tls === true && r.sni === 'tr.example.com');
+  }
+
+  // --- Shadowsocks valid (SIP002 base64url userinfo) ---
+  const ssUri = exp.uri.fromConfig({
+    protocol: 'shadowsocks', method: 'aes-128-gcm', password: 'pass:word',
+    server: 'ss.example.com', port: 8388, name: 'SS node'
+  });
+  check('Shadowsocks URI uses SIP002 base64url userinfo', ssUri.startsWith('ss://') && !/[+/=]/.test(ssUri.split('@')[0].slice(5)));
+  for (const app of ['shadowrocket', 'v2box']) {
+    const r = exp.serialize({ server_name: 'SS node', uri: ssUri }, app);
+    check(`[${app}] Shadowsocks config is accepted`, r.ok && r.protocol === 'shadowsocks');
+    check(`[${app}] Shadowsocks method/password preserved`, r.ok && exp.uri.unb64(new URL(r.uri).username) === 'aes-128-gcm:pass:word');
+  }
+
+  // --- TCP and WebSocket, TLS and no TLS matrix ---
+  const matrix = [
+    { network: 'tcp', tls: false }, { network: 'tcp', tls: true },
+    { network: 'ws', tls: false }, { network: 'ws', tls: true }
+  ];
+  for (const m of matrix) {
+    const r = exp.serialize(source({ ...m, server: 'm.example.com', port: 443, sni: 'm.example.com', host: 'm.example.com', path: '/p' }), 'v2box');
+    check(`transport=${m.network} tls=${m.tls} exported verbatim`,
+      r.ok && r.network === m.network && r.tls === m.tls &&
+      (/security=tls/.test(r.uri) === m.tls) && (/type=ws/.test(r.uri) === (m.network === 'ws')));
+  }
+
+  // --- Missing / invalid data must fail loudly ---
+  const missingUuid = exp.serialize({
+    protocol: 'vless', server: 'x.example.com', port: 443, network: 'tcp', tls: false
+  }, 'shadowrocket');
+  check('missing UUID is rejected, not replaced with a fake value',
+    !missingUuid.ok && missingUuid.error === 'missing_uuid', missingUuid.error || '');
+  const badPort = exp.serialize({ protocol: 'vless', server: 'x.example.com', port: 99999, uuid: UUID, network: 'tcp' }, 'v2box');
+  check('bad port is rejected', !badPort.ok && badPort.error === 'invalid_port');
+  const badHost = exp.serialize({ protocol: 'vless', server: '', port: 443, uuid: UUID, network: 'tcp' }, 'v2box');
+  check('missing server host is rejected', !badHost.ok && badHost.error === 'invalid_server');
+  const badProto = exp.serialize({ protocol: 'hysteria2', server: 'x.example.com', port: 443 }, 'v2box');
+  check('unsupported protocol reported instead of wrong output', !badProto.ok && badProto.error === 'unsupported_protocol');
+  const badNet = exp.serialize({ protocol: 'vless', server: 'x.example.com', port: 443, uuid: UUID, network: 'grpc' }, 'shadowrocket');
+  check('unsupported transport reported', !badNet.ok && badNet.error === 'unsupported_network');
+  const badApp = exp.serialize(vless, 'unknown-app');
+  check('unknown target app is rejected', !badApp.ok && badApp.error === 'unsupported_app');
+
+  // --- API24 research host must never become an exported server ---
+  const api24 = exp.serialize(source({ server: 'api24-normal-alisg.tiktokv.com', port: 443, tls: true, sni: 'api24-normal-alisg.tiktokv.com' }), 'v2box');
+  check('API24 research host is refused as a VPN server', !api24.ok && api24.error === 'research_only_host', api24.error || '');
+
+  // --- URI encode / decode and raw-field preservation ---
+  const named = exp.uri.renameShareUri(vless.uri, 'Gaming · iPhone 15');
+  check('display name is percent-encoded', named.ok && named.uri.includes('#Gaming%20%C2%B7%20iPhone%2015'));
+  check('name round-trips through decodeName', exp.uri.decodeName(named.uri.split('#')[1]) === 'Gaming · iPhone 15');
+  const extra = vless.uri.replace('#Gaming', '&alpn=h2%2Chttp%2F1.1#Gaming');
+  const kept = exp.uri.renameShareUri(extra, 'Gaming');
+  check('unknown source query parameters are preserved verbatim', kept.ok && kept.uri.includes('alpn=h2%2Chttp%2F1.1'));
+
+  // --- QR is not faked ---
+  for (const app of ['shadowrocket', 'v2box']) {
+    const r = exp.serialize(vless, app);
+    check(`[${app}] QR reports unavailable honestly`, r.ok && r.qr.available === false && /không có thư viện/i.test(r.qr.reason));
+  }
+
+  // --- iOS deep links and share/fallback actions ---
+  const sr = exp.serialize(vless, 'shadowrocket');
+  const vb = exp.serialize(vless, 'v2box');
+  check('Shadowrocket uses the verified shadowrocket://add/ scheme', sr.deep_link.startsWith('shadowrocket://add/vless://'));
+  check('V2BOX uses the documented install-config scheme', vb.deep_link.startsWith('v2box://install-config?url='));
+  check('V2BOX percent-encodes the inner share link', vb.deep_link.includes(encodeURIComponent(vless.uri)));
+  check('both apps expose open/copy/file fallbacks',
+    sr.open_supported && vb.open_supported && !!sr.file_name && !!sr.file_content && !!vb.file_name && !!vb.file_content);
+  check('file content is exactly the share link', sr.file_content === sr.uri + '\n' && vb.file_content === vb.uri + '\n');
+  check('copy source matches exported URI', sr.uri === vb.uri && sr.uri === vless.uri.slice(0, vless.uri.indexOf('#')) + '#Gaming');
+  const srSub = exp.shadowrocket.subscriptionLink('https://example.com/sub/token', 'Main');
+  const vbSub = exp.v2box.subscriptionLink('https://example.com/sub/token', 'Main');
+  check('Shadowrocket subscription fallback link is valid',
+    srSub.ok && srSub.uri.startsWith('shadowrocket://add/sub/') && srSub.uri.includes('remark=Main'));
+  check('V2BOX subscription scheme matches official docs',
+    vbSub.ok && vbSub.uri === 'v2box://install-sub?url=' + encodeURIComponent('https://example.com/sub/token') + '&name=Main');
+  check('subscription links reject non-http URLs', !exp.v2box.subscriptionLink('ftp://x', 'n').ok);
+
+  // --- Two independent serializers, one shared source ---
+  check('serializers are independent (app-specific deep links)', sr.app === 'shadowrocket' && vb.app === 'v2box' && sr.deep_link !== vb.deep_link);
+  check('serializers share the same validated source fields',
+    sr.protocol === vb.protocol && sr.server === vb.server && sr.port === vb.port && sr.network === vb.network && sr.tls === vb.tls);
+  const withProfile = { ...vless, profile: { outbounds: [{ packet_encoding: 'xudp', mux: { enabled: true } }] } };
+  const sr2 = exp.serialize(withProfile, 'shadowrocket');
+  const vb2 = exp.serialize(withProfile, 'v2box');
+  check('unsupported profile fields are reported by both serializers',
+    sr2.unsupported.length >= 2 && vb2.unsupported.length >= 2 && sr2.notes.some(n => /share link/i.test(n)));
+
+  // --- UI wiring (static checks, no DOM test framework in this repo) ---
+  const app = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
+  const index = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'web', 'style.css'), 'utf8');
+  const cfgPoint = app.indexOf('Cấu hình Shadowrocket quan trọng');
+  const matchPoint = app.indexOf('Khớp cài đặt');
+  const smartPoint = app.indexOf('Auto-Smart Node');
+  check('"Khớp cài đặt" is right below the server configuration area',
+    cfgPoint > 0 && matchPoint > cfgPoint && smartPoint > matchPoint);
+  check('both app choices are present with icons and descriptions',
+    /data-match="shadowrocket"/.test(app) && /data-match="v2box"/.test(app) &&
+    /class="app-icon sr"/.test(app) && /class="app-icon v2"/.test(app));
+  check('loading, active and result states are implemented',
+    /classList\.add\('loading'\)/.test(app) && /classList\.toggle\('active'/.test(app) && /id="match-result"/.test(app));
+  check('copy, open and file actions are wired',
+    /data-match-copy/.test(app) && /data-match-open/.test(app) && /data-match-file/.test(app));
+  check('all serializer scripts are loaded before app.js',
+    ['config-validator.js', 'uri-builder.js', 'base-serializer.js', 'shadowrocket-serializer.js', 'v2box-serializer.js', 'index.js']
+      .every(f => index.includes(`/config-export/${f}`)) &&
+    index.indexOf('/config-export/index.js') < index.indexOf('/app.js'));
+  check('responsive and hover styles exist', /\.match-grid\{/.test(css) && /button\.match-app\.active/.test(css) && /max-width:640px.*match-grid/.test(css));
+  check('no credential is logged by the export UI', !/console\.(log|info)\(/.test(app.slice(matchPoint, matchPoint + 4000)));
+
+  finish();
+}
+
+function finish() {
+  const pass = results.filter((r) => r.ok).length;
+  console.log(`SUMMARY PASS=${pass} FAIL=${results.length - pass}`);
+  process.exit(results.every((r) => r.ok) ? 0 : 1);
+}
+main().catch((e) => { console.error(e); finish(); });

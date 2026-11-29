@@ -69,7 +69,7 @@ function randomId() {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
-const CLIENT_VERSION = '2.3.1';
+const CLIENT_VERSION = '2.3.2';
 function deviceId() {
   let id = localStorage.getItem('tiktunnel_device_id');
   if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
@@ -888,6 +888,15 @@ async function friendView() {
         <li>Đặt <b>MTU = 1380</b> trong Settings → General nếu web treo sau khi kết nối.</li>
         <li>Nếu bật VPN là mất hết mạng, thử nút <b>“Dùng IP”</b> ở trên — vẫn giữ Host header đúng.</li></ol>
         <p class="sub warn-note">Mình test từ server bằng socks client thành công; lỗi “mất hết mạng” thường nằm ở cài đặt Route/DNS của Shadowrocket trên iPhone, không phải endpoint.</p></div>
+      <div class="card"><div class="live-head"><h2>Khớp cài đặt</h2><span class="sub">iOS · dùng chung cấu hình server ở trên</span></div>
+        <p class="sub">Chọn server rồi chọn ứng dụng để xuất cấu hình thật. Không đổi UUID, host, port, network, TLS, SNI, path hay Host header; không tự bật TLS khi cấu hình gốc không dùng TLS.</p>
+        <label class="sub" for="match-server">Server cần xuất</label>
+        <select id="match-server" style="margin-top:6px">${d.servers.map((s, i) => `<option value="${i}">${esc(s.server_name || s.name)}</option>`).join('')}</select>
+        <div class="match-grid">
+          <button class="ghost match-app" data-match="shadowrocket" type="button"><span class="app-icon sr">SR</span><span><b>Shadowrocket</b><small>Xuất share link, mở bằng shadowrocket://add/… hoặc copy/file.</small></span></button>
+          <button class="ghost match-app" data-match="v2box" type="button"><span class="app-icon v2">V2</span><span><b>V2BOX</b><small>Xuất share link, mở bằng v2box://install-config?url=… hoặc copy/file.</small></span></button>
+        </div>
+        <div id="match-result" class="hint">Chưa có cấu hình nào được xuất.</div></div>
       <div class="card" style="border-color:var(--accent)"><div class="live-head"><h2>Auto-Smart Node <span class="pill ok">sing-box</span></h2>
         <span class="pill ${d.smart?.ready ? 'ok' : 'warn'}">${d.smart?.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</span></div>
         <p class="sub">${esc(d.smart?.meta?.auto || '')}</p>
@@ -914,6 +923,58 @@ async function friendView() {
           const s = d.servers[Number(b.dataset.srvIp)];
           if (!s?.link_ip) { toast('Không phân giải được IPv4 công khai'); return; }
           openDeepLink(s.link_ip); toast(`Đang mở Shadowrocket để thêm ${s.server_name || s.name} bằng IP`);
+        });
+        const exporter = window.TikTunnelConfigExport;
+        const matchResult = document.getElementById('match-result');
+        const matchButtons = [...document.querySelectorAll('[data-match]')];
+        const renderMatch = (r, app) => {
+          matchButtons.forEach(x => x.classList.toggle('active', x.dataset.match === app));
+          if (!r || !r.ok) {
+            matchResult.innerHTML = `<p class="sub warn-note">${esc((r && (r.reason || r.error)) || 'Không xuất được cấu hình.')}</p>`;
+            toast('Không xuất được cấu hình');
+            return;
+          }
+          const appName = app === 'v2box' ? 'V2BOX' : 'Shadowrocket';
+          matchResult.innerHTML = `<div class="match-result">
+            <div class="row"><span class="pill ok">${esc(String(r.protocol).toUpperCase())}</span><span class="pill">${esc(r.server_name)}</span><span class="pill">${esc(String(r.network).toUpperCase())}</span><span class="pill ${r.tls ? 'ok' : ''}">${r.tls ? 'TLS' : 'Không TLS'}</span></div>
+            <div class="sub" style="margin-top:6px">${esc(r.server)}:${r.port}${r.sni ? ' · SNI ' + esc(r.sni) : ''}${r.http_host ? ' · Host ' + esc(r.http_host) : ''}${r.path ? ' · Path ' + esc(r.path) : ''}</div>
+            <div class="mono">${esc(r.uri)}</div>
+            ${r.unsupported.length ? `<p class="sub warn-note">Share link không giữ được: ${esc(r.unsupported.join(', '))}.</p>` : ''}
+            <p class="sub">QR: ${esc(r.qr.reason)}</p>
+            <div class="row"><button class="small" data-match-copy>Sao chép link</button><button class="ghost small" data-match-open>Mở ${esc(appName)}</button><button class="ghost small" data-match-file>Tải file</button></div></div>`;
+          matchResult.querySelector('[data-match-copy]').onclick = () => { copy(r.uri); toast('Đã copy link cấu hình'); };
+          matchResult.querySelector('[data-match-open]').onclick = () => { openDeepLink(r.deep_link); toast(`Đang mở ${appName}…`); };
+          matchResult.querySelector('[data-match-file]').onclick = () => {
+            const blob = new Blob([r.file_content], { type: 'text/plain;charset=utf-8' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob); a.download = r.file_name; a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+            toast('Đã tải file cấu hình');
+          };
+        };
+        matchButtons.forEach(b => b.onclick = async () => {
+          if (!exporter || typeof exporter.serialize !== 'function') {
+            matchResult.innerHTML = '<p class="sub warn-note">Chưa tải được module chuyển đổi cấu hình. Hãy tải lại trang.</p>';
+            toast('Chưa tải được module cấu hình'); return;
+          }
+          const idx = Number(document.getElementById('match-server').value || 0);
+          const source = d.servers[idx];
+          if (!source) { toast('Chưa có server để xuất'); return; }
+          const app = b.dataset.match;
+          const original = b.innerHTML;
+          matchButtons.forEach(x => { x.disabled = true; });
+          b.classList.add('loading');
+          b.innerHTML = '<span class="app-icon sr">…</span><span><b>Đang tạo…</b><small>Đọc cấu hình server hiện tại</small></span>';
+          try {
+            await new Promise(resolve => setTimeout(resolve, 120));
+            renderMatch(exporter.serialize(source, app), app);
+          } catch (e) {
+            matchResult.innerHTML = `<p class="sub warn-note">${esc(e.message || 'Lỗi khi xuất cấu hình')}</p>`;
+          } finally {
+            b.innerHTML = original;
+            b.classList.remove('loading');
+            matchButtons.forEach(x => { x.disabled = false; });
+          }
         });
         const smartJson = d.smart?.ready ? JSON.stringify(d.smart.profile, null, 2) : '';
         if (smartJson) {

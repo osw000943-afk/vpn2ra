@@ -1,5 +1,20 @@
 # CHANGELOG.md
 
+## 2.3.2 — Khớp cài đặt: Shadowrocket và V2BOX
+
+### Added
+- Mục **Khớp cài đặt** ngay dưới khu vực cấu hình Shadowrocket trong tab Servers: chọn server, chọn Shadowrocket hoặc V2BOX, xem thông tin giao thức/host/TLS rồi Copy, mở app hoặc tải file. Có trạng thái hover/active/loading, kết quả và thông báo; responsive trên iPhone.
+- Module độc lập `config-export/` gồm `index`, `base-serializer`, `shadowrocket-serializer`, `v2box-serializer`, `config-validator`, `uri-builder`. Dùng chung nguồn `/api/friend/servers`, không đụng cấu hình gốc, không API endpoint mới (chỉ route static allow-list cho script browser).
+- `tests/config-export-test.js`: 65 checks — VLESS/VMess/Trojan/Shadowsocks, TCP/WS, có/không TLS, SNI/Host/path, UUID thiếu, port sai, URI encode/decode, deep link iOS, copy/file, QR unavailable, API24 bị từ chối làm server, UI wiring.
+
+### Compatibility
+- V2BOX: share link `vless://`, `vmess://`, `trojan://`, `ss://` (đã xác minh theo tài liệu chính thức v2box.app) + `v2box://install-config?url=<encoded>#name`; fallback `v2box://install-sub?url=...&name=...`.
+- Shadowrocket: `shadowrocket://add/<uri>` (scheme đã dùng trong dự án) + `shadowrocket://add/sub/<base64>?remark=...`.
+- Không tự bật TLS; không xuất Mux/xudp/route qua share link mà báo rõ. Không xuất host nghiên cứu API24.
+
+### Verified
+- `npm run test:all`: **316 checks PASS, 0 FAIL** (251 + 65).
+
 ## 2.3.1 — Core system fix, data/realtime consistency, Gaming name, API24 benchmark
 
 ### Fixed

@@ -2,7 +2,7 @@
 
 Rootless VPN control panel: admin + up to `MAX_USERS` friends, per-user quota from **real VPN traffic**, live data/speed dashboard, Device Activity, real Network Test, and one-tap Shadowrocket import. Node/Fastify + SQLite (`node:sqlite`) + sing-box VLESS-over-WebSocket.
 
-> **Trạng thái:** E2E 38/38, core 22/22, app API 37/37, TLS/WSS 25/25, system-fix 48/48 — tất cả PASS local. Port-mux hỗ trợ HTTPS/WSS với chứng chỉ thật (TLS 1.3, SNI verified) hoặc VLESS TCP rõ ràng khi không có chứng chỉ. Đã truyền thật 8 MiB TCP và 8 MiB VLESS-over-WSS + UDP qua tunnel local; benchmark ghi trong `reports/runtime/`. Không có domain/chứng chỉ production hay thiết bị client ngoài trong workspace này — xem `DEPLOYMENT.md` và `TLS.md`.
+> **Trạng thái:** E2E 38/38, core 22/22, app API 37/37, TLS/WSS 25/25, system-fix 48/48, config-export 65/65 — tất cả PASS local. Port-mux hỗ trợ HTTPS/WSS với chứng chỉ thật (TLS 1.3, SNI verified) hoặc VLESS TCP rõ ràng khi không có chứng chỉ. Đã truyền thật 8 MiB TCP và 8 MiB VLESS-over-WSS + UDP qua tunnel local; benchmark ghi trong `reports/runtime/`. Không có domain/chứng chỉ production hay thiết bị client ngoài trong workspace này — xem `DEPLOYMENT.md` và `TLS.md`.
 
 ## Yêu cầu
 
@@ -45,6 +45,7 @@ Startup command và port layout xem `DEPLOYMENT.md`; ghi chú cũ về Cloudcode
 - **Admin:** Overview, User Management, Quota, Device Activity, Server Monitoring, Network Performance, Security Events, Settings.
 - **Friend:** Overview (GB + tốc độ live), Data Usage, Network Test (gauge + ping/jitter/loss/down/up), Active Devices, Shadowrocket import, Account Settings.
 - **Shadowrocket:** VLESS-over-WSS (`type=ws`, `security=tls`) khi có cert hợp lệ, hoặc VLESS TCP rõ ràng khi TLS tắt; `GET /api/friend/import` xác thực session + quota + sing-box, trả `shadowrocket://add/<vless-uri>` và `sub://<base64(sub-url)>#remark`; copy/file/subscription làm fallback. Giữ bước xác nhận trong app.
+- **Khớp cài đặt:** trong tab Servers, xuất cùng một server sang Shadowrocket hoặc V2BOX bằng module `config-export/` (serializer độc lập, dùng chung dữ liệu server, không API mới). Hỗ trợ VLESS/VMess/Trojan/Shadowsocks, TCP/WS, TLS theo nguồn; từ chối host research API24 và các trường không tương thích thay vì xuất sai. Deep link đã xác minh: `shadowrocket://add/…`, `v2box://install-config?url=…`. QR không triển khai vì dự án không có thư viện tạo QR — UI báo rõ.
 - **Network Diagnostics:** 10 hạng mục thật theo transport hiện tại, không còn giả định reverse proxy của bên thứ ba; TLS được kiểm tra với xác thực chứng chỉ.
 - **Port mux:** `control/port-mux.js` nhận TLS/HTTP/WS/VLESS trên một port public, validate SNI, chuyển tiếp tới Fastify hoặc sing-box và ghi lưu lượng thật theo UUID.
 - **Devices:** định danh bằng `<subscription-token>.<device-id>` trong WS path; web đăng ký `platform/kind/agent_hash` (không lưu UA thô), Active/Idle/Offline/Unknown tính từ traffic thật.
@@ -69,8 +70,9 @@ Web có thể tắt mà không ảnh hưởng API: `"web_enabled": false` trong 
 npm test                              # E2E 39 checks
 npm run test:core                     # 22 checks: full-tunnel profile, usage, research, compression
 npm run test:app                      # 37 checks: bearer/refresh + /api/vpn/* metrics thật
-npm run test:all                      # tất cả suite, gồm system-fix (251 checks)
+npm run test:all                      # tất cả suite (316 checks)
 npm run test:system                   # 48 checks: data/realtime/Gaming/API24/restart
+npm run test:config-export            # 65 checks: serializer + UI Khớp cài đặt
 node tests/tls-ws-test.js             # 25 checks TLS/WSS/VLESS/UDP (cần stack TLS test)
 bash scripts/benchmark.sh             # benchmark thật TCP, hoặc TLS/WSS nếu stack TLS đang chạy
 npm audit --audit-level=low
