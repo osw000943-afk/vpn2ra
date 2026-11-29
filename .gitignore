@@ -9,6 +9,14 @@ logs/*
 backups/*
 tests/runtime/*
 config/tls/*
+cert/privkey.pem
+cert/ca-key.pem
+cert/*.csr
+cert/*.srl
+certs/privkey.pem
+certs/ca-key.pem
+certs/*.csr
+certs/*.srl
 *.pid
 .tmp*
 .env
