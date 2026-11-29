@@ -17,10 +17,13 @@ function check(name, cond, detail = '') {
   console.log(`${cond ? 'PASS' : 'FAIL'}   ${name}${detail ? ' — ' + detail : ''}`);
   return !!cond;
 }
-async function api(p, { cookie } = {}) {
-  const r = await fetch(BASE + p, { headers: cookie ? { cookie } : {} });
+async function api(p, { cookie, method = 'GET', body } = {}) {
+  const h = cookie ? { cookie } : {};
+  if (body) h['content-type'] = 'application/json';
+  const r = await fetch(BASE + p, { method, headers: h, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
-  return { status: r.status, data };
+  const sc = r.headers.get('set-cookie');
+  return { status: r.status, data, cookie: sc ? sc.split(';')[0] : undefined };
 }
 
 async function main() {
@@ -65,9 +68,45 @@ async function main() {
     `avg=${ping.data.avg_ms ?? '-'} ms loss=${ping.data.packet_loss_pct ?? '-'}%`);
   check('ping result labels what it measures', /TCP connect/i.test(ping.data.note || ''));
 
+  const servers = await api('/api/friend/servers', { cookie });
+  check('server list has uset and gaming nodes', servers.status === 200 &&
+    servers.data.servers?.map((x) => x.id).join(',') === 'uset,gaming');
+  check('server list never selects api24', !JSON.stringify(servers.data.servers || []).includes('api24-normal-alisg.tiktokv.com'));
+
+  const full = await api('/api/vpn/config', { cookie });
+  const dnsServers = full.data.full_tunnel?.dns?.servers || [];
+  check('full-tunnel DNS has fallback resolvers', dnsServers.length >= 3, `servers=${dnsServers.length}`);
+  check('full-tunnel routes private networks direct',
+    (full.data.full_tunnel?.route?.rules || []).some((r) => r.ip_is_private === true && r.outbound === 'direct'));
+  check('full-tunnel uses tuned MTU', full.data.full_tunnel?.inbounds?.[0]?.mtu === Number(envcfg.control.tun_mtu),
+    `mtu=${full.data.full_tunnel?.inbounds?.[0]?.mtu}`);
+
+  const adminLogin = await api('/api/auth/login', {
+    method: 'POST', body: { username: envcfg.adminUsername || 'admin', password: envcfg.adminPassword }
+  });
+  if (check('admin login for destination log', adminLogin.status === 200)) {
+    const uuid = cdb.getVpnClient(user.id).uuid.replace(/-/g, '');
+    const header = Buffer.concat([
+      Buffer.from([0]), Buffer.from(uuid, 'hex'), Buffer.from([0, 1]),
+      Buffer.from([1, 1, 1, 1]), Buffer.from([0x01, 0xbb])
+    ]);
+    await new Promise((resolve) => {
+      const s = require('node:net').connect(Number(envcfg.control.app_port), '127.0.0.1');
+      s.once('connect', () => { s.write(header); setTimeout(() => { s.destroy(); resolve(); }, 250); });
+      s.once('error', () => resolve());
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const log = await api('/api/admin/destination-log?limit=20', { cookie: adminLogin.cookie });
+    check('destination log records visited IP:port',
+      log.status === 200 && log.data.lines?.some((l) => /dest=1\.1\.1\.1:443/.test(l)));
+    check('destination log explicitly limits scope',
+      /Không ghi URL|không ghi URL/i.test(log.data.note || ''));
+  }
+
   const app = fs.readFileSync(path.join(cdb.ROOT, 'web', 'app.js'), 'utf8');
-  check('UI has Gaming tab and ping controls',
-    app.includes("'Gaming': gaming") && app.includes('/api/friend/game/ping') && app.includes('game-ping-chart'));
+  check('UI has Servers/Gaming tabs and Logs tab',
+    app.includes("'Servers': servers") && app.includes("'Gaming': gaming") && app.includes("'Logs': logs") &&
+    app.includes('/api/friend/servers'));
 
   finish();
 }

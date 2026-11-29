@@ -392,10 +392,12 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
     dns: {
       servers: [
         { type: 'https', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' },
+        { type: 'https', tag: 'remote-dns-2', server: '8.8.8.8', detour: 'proxy' },
         { type: 'local', tag: 'local-dns' }
       ],
       rules: [
-        { domain: [publicEndpoint().host, publicEndpoint().sni].filter(Boolean), server: 'local-dns' }
+        { domain: [publicEndpoint().host, publicEndpoint().sni].filter(Boolean), server: 'local-dns' },
+        { domain_suffix: ['.local', '.lan', '.internal'], server: 'local-dns' }
       ],
       final: 'remote-dns'
     },
@@ -403,7 +405,7 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
       {
         type: 'tun', tag: 'tun-in',
         address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
-        mtu: TUN_MTU,
+        mtu: Number(control.tun_mtu || TUN_MTU || 1400),
         auto_route: true,
         strict_route: true,
         stack: 'system'
@@ -415,7 +417,10 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
       { type: 'block', tag: 'block' }
     ],
     route: {
-      rules: [{ protocol: 'dns', action: 'hijack-dns' }],
+      rules: [
+        { ip_is_private: true, outbound: 'direct' },
+        { protocol: 'dns', action: 'hijack-dns' }
+      ],
       final: 'proxy',
       auto_detect_interface: true,
       default_domain_resolver: 'remote-dns'
@@ -428,8 +433,9 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
       applies_to: 'sing-box client (desktop/Android/macOS). iOS system VPN still requires a NetworkExtension app or Shadowrocket.',
       ipv4: 'all IPv4 routed through the VPN outbound',
       ipv6: 'IPv6 is routed into the tunnel; no outside-tunnel IPv6 route is configured',
-      dns: 'DNS resolved through the tunnel (remote-dns detoured to proxy); only the proxy hostname is resolved locally',
+      dns: 'DNS uses two remote resolvers through the tunnel with a local fallback for the proxy hostname and .local/.lan/.internal names',
       udp: 'UDP forwarded via VLESS xudp; TCP via VLESS',
+      stability: 'private/LAN ranges go direct so local router/admin pages keep working while VPN is on; lower MTU reduces fragmentation on some links',
       tcp_fast_open: enableTfo
         ? 'requested; the client OS/kernel must support TFO, otherwise sing-box performs a normal TCP connect'
         : 'not requested (remote client capability is unknown; use ?tfo=1 or client_tfo_mode=on to opt in)',
@@ -1033,6 +1039,20 @@ app.get('/api/admin/audit', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
   return reply.send({ ok: true, events: cdb.auditLogs(100) });
 });
+app.get('/api/admin/destination-log', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  let lines = [];
+  try {
+    const file = path.join(ROOT, 'logs', 'destination.log');
+    lines = fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).slice(-limit);
+  } catch {}
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true, lines, enabled: envcfg.control.destination_log_enabled !== false,
+    note: 'Chỉ ghi user, IP/host đích, cổng, thời gian và transport. Không ghi URL, nội dung, SNI hay lịch sử web chi tiết.'
+  });
+});
+
 app.get('/api/admin/security', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
   return reply.send({ ok: true, events: cdb.securityEvents(100),
@@ -1270,6 +1290,30 @@ app.get('/api/friend/gaming/profile', async (req, reply) => {
   const profile = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   if (!profile) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
   return reply.header('Cache-Control', 'no-store').send({ ok: true, ...profile });
+});
+
+app.get('/api/friend/servers', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  const u = cdb.getUser(a.user.id) || a.user;
+  if (!accountReady(u)) return reply.code(403).send({ ok: false, error: 'account_not_ready' });
+  const s = cdb.getSubscription(u.id);
+  const uri = vlessUri(u, req.query.device);
+  const endpointCheck = s ? await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid) : null;
+  const full = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  const gaming = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    endpoint_check: endpointCheck,
+    servers: [
+      { id: 'uset', name: 'uset', label: 'Tài khoản chính', kind: 'main', ready: !!uri && !!full,
+        uri, profile: full?.config || null, meta: full?.meta || null,
+        link: uri ? `shadowrocket://add/${uri}` : null },
+      { id: 'gaming', name: 'gaming', label: 'Gaming · UDP-first', kind: 'gaming', ready: !!uri && !!gaming,
+        uri, profile: gaming?.config || null, meta: gaming?.meta || null,
+        link: uri ? `shadowrocket://add/${uri}` : null }
+    ],
+    note: 'Hai node dùng chung UUID/endpoint; gaming chỉ đổi cấu hình client (xudp, IPv4, MTU, LAN direct). Không tạo server vật lý mới và không hứa tốc độ cố định.'
+  });
 });
 
 function isPrivateIPv4(ip) {

@@ -140,6 +140,7 @@ const control = {
     : bool(env.TIKTUNNEL_COOKIE_SECURE ?? fileControl.cookie_secure, false),
   web_enabled: env.TIKTUNNEL_DISABLE_WEB === '1' ? false : fileControl.web_enabled !== false,
   trust_client_ip_header: bool(env.TIKTUNNEL_TRUST_CLIENT_IP_HEADER, fileControl.trust_client_ip_header === true),
+  destination_log_enabled: bool(env.TIKTUNNEL_DESTINATION_LOG, fileControl.destination_log_enabled !== false),
   quota_check_ms: num(env.TIKTUNNEL_QUOTA_CHECK_MS || fileControl.quota_check_ms, 10000),
   probe_endpoints: list(env.TIKTUNNEL_PROBE_ENDPOINTS || fileControl.probe_endpoints, ['1.1.1.1:443', '8.8.8.8:443']),
   tiktok_probe_host: str(env.TIKTUNNEL_PROBE_HOST || fileControl.tiktok_probe_host, 'tiktokv.com'),

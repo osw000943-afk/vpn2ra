@@ -54,6 +54,7 @@ Auth: session cookie `tiktunnel_session` (HttpOnly) hoặc `Authorization: Beare
 | POST | `/api/admin/users/:id/password` | `{password}` reset friend password |
 | POST | `/api/admin/password` | `{password}` change admin password |
 | GET | `/api/admin/audit` | audit log |
+| GET | `/api/admin/destination-log?limit` | terminal/access log of user → destination IP:port, timestamp, transport; no URL/content/SNI |
 | GET | `/api/admin/stream` | SSE: server metrics, WS active connections and friend count every 2 s |
 
 ## Friend
@@ -68,6 +69,9 @@ Auth: session cookie `tiktunnel_session` (HttpOnly) hoặc `Authorization: Beare
 | DELETE | `/api/friend/account` | `{password,confirm:true}` permanently delete own account (CSRF, irreversible) |
 | GET | `/api/friend/export?device` | download `tiktunnel-<username>.txt` (one VLESS link per line) for Shadowrocket file import |
 | GET | `/api/friend/import?device` | validate session/quota/server, return VLESS URI, subscription URL and Shadowrocket deep links (`shadowrocket://add/...`, `sub://BASE64#remark`); includes `endpoint_check` with real health/subscription/UUID verification against the configured public host |
+| GET | `/api/friend/servers` | two-node list (`uset` + `gaming`) with URI/profile per node |
+| GET | `/api/friend/gaming/profile` | UDP-first gaming profile (xudp, IPv4-only, low MTU, LAN/DNS direct) |
+| GET | `/api/friend/game/ping?host&port&samples` | SSRF-safe TCP ping to a public game host:port |
 | GET | `/api/friend/devices?limit&offset` | own devices from real VPN sessions, with status |
 | PATCH | `/api/friend/devices/:id` | rename own device `{name}` (CSRF) |
 | POST | `/api/friend/devices/register` | register device identity `{id,name,platform,kind,mobile\|tablet\|desktop\|unknown,agent_hash,client_version}` (CSRF); raw User-Agent is never stored, only a short hash |

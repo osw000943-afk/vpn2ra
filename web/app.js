@@ -128,7 +128,7 @@ const TAB_META = {
   'Research': ['◐', 'Nghiên cứu'], 'Shadowrocket': ['⇩', 'Shadowrocket'], 'Experimental': ['✦', 'Thử nghiệm'],
   'Settings': ['⚙', 'Cài đặt'], 'Users': ['♙', 'Tài khoản'], 'Quota': ['◫', 'Hạn mức'],
   'Monitoring': ['▥', 'Giám sát'], 'Network': ['⌁', 'Mạng'], 'Security': ['⛨', 'Bảo mật'],
-  'Gaming': ['◇', 'Gaming']
+  'Gaming': ['◇', 'Gaming'], 'Servers': ['▤', 'Servers'], 'Logs': ['≡', 'Logs']
 };
 function tabLabel(k) { return (TAB_META[k] || ['•', k])[1]; }
 function shell(title) {
@@ -783,6 +783,41 @@ async function friendView() {
       } };
   }
 
+  async function servers() {
+    let d;
+    try { d = await api(`/api/friend/servers?device=${dev}`); } catch (e) { d = { ok: false, error: e.message }; }
+    if (!d.ok) return { html: errorState(d.error || 'Không lấy được danh sách server') };
+    const ec = d.endpoint_check;
+    const cards = d.servers.map((s, i) => `<div class="card" style="border-color:${s.kind === 'gaming' ? 'var(--accent2)' : 'var(--line)'}">
+      <div class="live-head"><h2>${esc(s.name)} <span class="pill ${s.kind === 'gaming' ? 'warn' : 'ok'}">${esc(s.kind === 'gaming' ? 'GAMING' : 'MAIN')}</span></h2>
+        <span class="pill ${s.ready ? 'ok' : 'warn'}">${s.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</span></div>
+      <p class="sub">${esc(s.label)} · ${esc((s.meta?.stability || s.meta?.honesty || '').slice(0, 140))}</p>
+      <div class="mono" style="margin-top:8px">${esc(s.uri || '')}</div>
+      <div class="row" style="margin-top:12px">
+        <button data-srv-add="${i}" ${s.ready ? '' : 'disabled'}>Add ${esc(s.name)}</button>
+        <button class="ghost" data-srv-profile="${i}" ${s.profile ? '' : 'disabled'}>Tải profile</button>
+        <button class="ghost" data-srv-copy="${i}" ${s.uri ? '' : 'disabled'}>Copy URI</button>
+      </div></div>`).join('');
+    return { html: `${ec && !ec.ok ? `<div class="diag-item"><div class="diag-head"><span class="pill warn">ENDPOINT</span><b>${esc(ec.endpoint)}</b></div><p>${esc(ec.reason)}</p><p class="sub">${esc(ec.fix || '')}</p></div>` : ''}
+      ${cards}<p class="sub">${esc(d.note || '')}</p>`,
+      after: () => {
+        document.querySelectorAll('[data-srv-add]').forEach(b => b.onclick = () => {
+          const s = d.servers[Number(b.dataset.srvAdd)];
+          if (!s?.link) { toast('Server chưa sẵn sàng'); return; }
+          openDeepLink(s.link); toast(`Đang mở Shadowrocket để thêm ${s.name}`);
+        });
+        document.querySelectorAll('[data-srv-profile]').forEach(b => b.onclick = () => {
+          const s = d.servers[Number(b.dataset.srvProfile)];
+          if (!s?.profile) return;
+          const blob = new Blob([JSON.stringify(s.profile, null, 2)], { type: 'application/json' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob); a.download = `tiktunnel-${s.name}.json`; a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        });
+        document.querySelectorAll('[data-srv-copy]').forEach(b => b.onclick = () => copy(d.servers[Number(b.dataset.srvCopy)]?.uri || ''));
+      } };
+  }
+
   async function gaming() {
     let p;
     try { p = await api(`/api/friend/gaming/profile?device=${dev}`); } catch (e) { p = { ok: false, error: e.message }; }
@@ -930,7 +965,7 @@ async function friendView() {
       <p class="sub">Số liệu nhà mạng là nguồn chuẩn; chênh lệch có thể do miễn cước, overhead, lệch giờ hoặc cửa sổ tính cước.</p></div>` };
   }
 
-  const friendBuilders = { 'Overview': overview, 'Data Usage': dataUsage, 'Routing': routing, 'Gaming': gaming,
+  const friendBuilders = { 'Overview': overview, 'Data Usage': dataUsage, 'Routing': routing, 'Servers': servers, 'Gaming': gaming,
     'Network Test': networkTest, 'Diagnostics': diagnosticsTab, 'Devices': devices, 'Research': researchTab,
     'Shadowrocket': shadowrocket, 'Experimental': experimental, 'Settings': settings };
   mount('Account', friendBuilders, 'Overview');
@@ -1030,6 +1065,15 @@ async function adminView() {
       <td>${esc(x.last_seen.slice(5, 16))}</td><td>${gb(x.upload_bytes)} / ${gb(x.download_bytes)}</td></tr>`).join('');
     return { html: `<div class="card"><h2>Device Activity</h2>${d.devices.length ? `<div class="scroll"><table><thead><tr><th>Account</th><th>Device ID</th><th>Status</th><th>Last seen</th><th>Up / Down</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : emptyState('Chưa có thiết bị', 'Chỉ session VPN có traffic mới tạo bản ghi')}</div>` };
+  }
+  async function logs() {
+    let d;
+    try { d = await api('/api/admin/destination-log?limit=100'); } catch (e) { d = { ok: false, lines: [], error: e.message }; }
+    const rows = (d.lines || []).slice().reverse().map(l => `<tr><td class="mono">${esc(l)}</td></tr>`).join('');
+    return { html: `<div class="card"><div class="live-head"><h2>Terminal Log — đích kết nối</h2><span class="pill ${d.enabled ? 'ok' : 'warn'}">${d.enabled ? 'ON' : 'OFF'}</span></div>
+      <p class="sub">${esc(d.note || '')}</p>
+      ${rows ? `<div class="scroll"><table><thead><tr><th>Dòng log</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : emptyState('Chưa có kết nối VLESS nào được ghi nhận')}</div>`, after: null };
   }
   async function monitoring() {
     const m = await api('/api/monitor/server');
@@ -1209,7 +1253,7 @@ async function adminView() {
       } };
   }
 
-  const adminBuilders = { 'Overview': overview, 'Users': users, 'Quota': quota, 'Devices': devices,
+  const adminBuilders = { 'Overview': overview, 'Users': users, 'Quota': quota, 'Devices': devices, 'Logs': logs,
     'Monitoring': monitoring, 'Network': network, 'Diagnostics': diagnosticsTab, 'Research': researchAdmin, 'Security': security, 'Experimental': experimentalAdmin, 'Settings': settings };
   mount('Admin', adminBuilders, 'Overview');
 }

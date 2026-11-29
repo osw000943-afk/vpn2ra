@@ -1,11 +1,11 @@
 {
   "schema": "tiktunnel.optimization-report.v1",
-  "generated_at": "2026-11-29T12:19:18.575Z",
+  "generated_at": "2026-11-29T12:46:15.239Z",
   "product": {
     "name": "TikTunnl",
     "version": "2.2.0"
   },
-  "uptime_s": 8,
+  "uptime_s": 5,
   "runtime": {
     "node": "v24.22.2",
     "platform": "linux",
@@ -36,13 +36,13 @@
     "port": 443,
     "timeout_ms": 8000,
     "latest": {
-      "id": 24,
-      "ts": "2026-11-29T12:19:18.555Z",
+      "id": 28,
+      "ts": "2026-11-29T12:46:15.212Z",
       "target": "api24-normal-alisg.tiktokv.com",
       "status": "CDN_EDGE_NO_WEBSOCKET_RELAY",
       "verdict": "evidence",
-      "measured_at": "2026-11-29T12:19:18.554Z",
-      "duration_ms": 3432,
+      "measured_at": "2026-11-29T12:46:15.212Z",
+      "duration_ms": 77,
       "classification": {
         "cloudflare": true,
         "role": "cloudflare_cdn_edge",
@@ -51,8 +51,8 @@
       },
       "dns": {
         "a": [
-          "172.66.1.232",
-          "162.159.141.236"
+          "162.159.141.236",
+          "172.66.1.232"
         ],
         "aaaa": [
           "2a06:98c1:58::1e4",
@@ -90,43 +90,43 @@
       },
       "http1": {
         "ok": true,
-        "ms": 47.26,
+        "ms": 53.34,
         "path": "/",
         "http_version": "1.1",
         "status": 404,
         "server": "cloudflare",
-        "cf_ray": "a6218f589975f910-SIN",
+        "cf_ray": "a621b6d0fe12f910-SIN",
         "content_type": "text/html",
         "alt_svc": "h3=\":443\"; ma=86400"
       },
       "http2": {
         "ok": true,
-        "ms": 45.27,
+        "ms": 51.93,
         "path": "/",
         "status": 404,
         "server": "cloudflare",
-        "cf_ray": "a6218f589e10fd90-SIN",
+        "cf_ray": "a621b6d1090bfcea-SIN",
         "content_type": "text/html",
         "alt_svc": "h3=\":443\"; ma=86400"
       },
       "websocket": {
         "root": {
           "ok": true,
-          "ms": 89.23,
+          "ms": 53.35,
           "path": "/",
           "status": 404,
           "upgraded": false,
           "server": "cloudflare",
-          "cf_ray": "a6218f589f45ab67-SIN"
+          "cf_ray": "a621b6d10dc3ab67-SIN"
         },
         "vpn_path": {
           "ok": true,
-          "ms": 54.85,
+          "ms": 43.58,
           "path": "/vpn",
           "status": 404,
           "upgraded": false,
           "server": "cloudflare",
-          "cf_ray": "a6218f5899dffcea-SIN"
+          "cf_ray": "a621b6d0f9a8b954-SIN"
         }
       }
     },
@@ -142,16 +142,16 @@
     "ws_proxy": true
   },
   "process": {
-    "pid": 63597,
-    "rss_kb": 107932,
+    "pid": 75578,
+    "rss_kb": 107572,
     "fd_count": 32,
-    "uptime_s": 8,
-    "cpu_pct": 0
+    "uptime_s": 6,
+    "cpu_pct": 100
   },
   "host": {
-    "ram_used_kb": 5699580,
+    "ram_used_kb": 6209024,
     "ram_total_kb": 8132868,
-    "disk_free": 18438459392,
+    "disk_free": 18429689856,
     "disk_total": 33636024320
   },
   "ws": {
@@ -177,15 +177,47 @@
     "idle_timeout_ms": 120000
   },
   "traffic": {
-    "up": 5642,
-    "down": 398889128,
-    "total": 398894770
+    "up": 5817,
+    "down": 415666662,
+    "total": 415672479
   },
   "accounts": {
     "friends": 2,
     "max_friends": 2
   },
   "research_runs": [
+    {
+      "ts": "2026-11-29T12:46:15.212Z",
+      "branch": "api24",
+      "target": "api24-normal-alisg.tiktokv.com",
+      "kind": "api24_probe",
+      "status": "CDN_EDGE_NO_WEBSOCKET_RELAY",
+      "verdict": "evidence"
+    },
+    {
+      "ts": "2026-11-29T12:46:13.659Z",
+      "branch": "t15kn",
+      "target": "github.com",
+      "kind": "reachability",
+      "status": "REACHABLE",
+      "verdict": "observed"
+    },
+    {
+      "ts": "2026-11-29T12:46:13.592Z",
+      "branch": "t15kn",
+      "target": "friend1",
+      "kind": "carrier_reconciliation",
+      "status": "MISMATCH",
+      "verdict": "testing"
+    },
+    {
+      "ts": "2026-11-29T12:46:13.583Z",
+      "branch": "t15kn",
+      "target": "friend1",
+      "kind": "carrier_reconciliation",
+      "status": "CONSISTENT",
+      "verdict": "unverified"
+    },
     {
       "ts": "2026-11-29T12:19:18.555Z",
       "branch": "api24",

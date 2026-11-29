@@ -91,6 +91,46 @@ function vlessHeaderLength(head) {
   return at + addrLen + 3;
 }
 
+function parseVlessDestination(head) {
+  if (!head || head.length < 20) return null;
+  const at = 18 + (head[17] || 0);
+  if (at + 3 > head.length) return null;
+  const type = head[at];
+  let host = null, cursor = at + 1;
+  if (type === 1) {
+    if (cursor + 4 > head.length) return null;
+    host = Array.from(head.subarray(cursor, cursor + 4)).join('.');
+    cursor += 4;
+  } else if (type === 3) {
+    const len = head[cursor];
+    cursor += 1;
+    if (!len || cursor + len > head.length) return null;
+    host = head.toString('latin1', cursor, cursor + len);
+    cursor += len;
+  } else if (type === 4) {
+    if (cursor + 16 > head.length) return null;
+    const b = head.subarray(cursor, cursor + 16);
+    const parts = [];
+    for (let i = 0; i < 16; i += 2) parts.push(b[i].toString(16) + b[i + 1].toString(16));
+    host = parts.join(':');
+    cursor += 16;
+  } else return null;
+  if (cursor + 2 > head.length) return null;
+  const port = head.readUInt16BE(cursor);
+  return { host, port, kind: type === 1 || type === 4 ? 'ip' : 'domain' };
+}
+
+const DEST_LOG = path.join(cdb.ROOT, 'logs', 'destination.log');
+function logDestination(userId, dest, via) {
+  if (cfg.destination_log_enabled === false || !dest) return;
+  const line = `${new Date().toISOString()} user=${userId || '-'} dest=${dest.host}:${dest.port} type=${dest.kind} via=${via}\n`;
+  try {
+    fs.appendFileSync(DEST_LOG, line, { mode: 0o600 });
+    fs.chmodSync(DEST_LOG, 0o600);
+  } catch {}
+  process.stdout.write(line);
+}
+
 function withClientIp(first, ip, extra = '') {
   if (!ip || !first) return first;
   let text = first.toString('latin1').replace(/\r\nX-Tiktunnel-Client-IP:[^\r\n]*/gi, '');
@@ -121,6 +161,9 @@ function pipe(client, decision, meta = {}) {
     ? withClientIp(decision.first, client.remoteAddress, tlsExtra)
     : decision.first;
   const targetPort = kind === 'http' ? httpPort : vlessPort;
+  if (kind === 'vless' && userId) {
+    logDestination(userId, parseVlessDestination(decision.first), meta.tls ? 'vless-tls' : 'vless-tcp');
+  }
   let stats = null;
   if (userId && first && first.length > headerBytes) {
     const initialUp = first.length - headerBytes;
