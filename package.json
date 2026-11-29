@@ -13,7 +13,8 @@
     "test:core": "node tests/core-upgrade-test.js",
     "test:app": "node tests/app-api-test.js",
     "test:optimization": "node tests/optimization-test.js",
-    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js"
+    "test:accounts": "node tests/account-management-test.js",
+    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js && node tests/account-management-test.js"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",

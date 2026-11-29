@@ -45,6 +45,7 @@
   "cookie_secure": "auto",
   "web_enabled": true,
   "quota_check_ms": 10000,
+  "default_quota_gb": 0,
   "probe_endpoints": ["1.1.1.1:443", "8.8.8.8:443"],
   "tiktok_probe_host": "tiktokv.com",
   "tun_mtu": 1400,

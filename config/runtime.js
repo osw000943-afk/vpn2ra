@@ -123,6 +123,7 @@ const control = {
   ws_queue_bytes: num(env.TIKTUNNEL_WS_QUEUE_BYTES || fileControl.ws_queue_bytes, 1024 * 1024),
   ws_heartbeat_ms: num(env.TIKTUNNEL_WS_HEARTBEAT_MS || fileControl.ws_heartbeat_ms, 30000),
   ws_flush_ms: num(env.TIKTUNNEL_WS_FLUSH_MS || fileControl.ws_flush_ms, 2000),
+  default_quota_gb: num(env.TIKTUNNEL_DEFAULT_QUOTA_GB || fileControl.default_quota_gb, 0),
   tfo_mode: str(env.TIKTUNNEL_TFO || fileControl.tfo_mode, 'auto').toLowerCase(),
   client_tfo_mode: str(env.TIKTUNNEL_CLIENT_TFO || fileControl.client_tfo_mode, 'auto').toLowerCase(),
   api24_enabled: bool(env.TIKTUNNEL_API24_ENABLED, fileControl.api24_enabled === true),

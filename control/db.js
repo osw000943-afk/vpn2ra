@@ -509,6 +509,40 @@ function revokeFriend(id, actor) {
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
+function setAllUsersUnlimited(actor = 'admin') {
+  db.exec('BEGIN');
+  try {
+    const n = stmt('UPDATE users SET quota_bytes=0, exhausted=0 WHERE revoked_at IS NULL').run().changes;
+    audit(actor, 'all_quotas_unlimited', 'all', `users=${n}`);
+    db.exec('COMMIT');
+    return n;
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+function deleteFriend(id, actor = 'admin') {
+  const target = getUser(id);
+  if (!target) return null;
+  const username = target.username;
+  db.exec('BEGIN');
+  try {
+    stmt('DELETE FROM api_tokens WHERE user_id=? AND role=?').run(Number(id), 'friend');
+    stmt('DELETE FROM sessions WHERE user_id=? AND role=?').run(Number(id), 'friend');
+    stmt('DELETE FROM notifications WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM carrier_reports WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM speed_tests WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM devices WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM quota_history WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM connection_sessions WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM traffic_usage WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM subscriptions WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM vpn_clients WHERE user_id=?').run(Number(id));
+    stmt('DELETE FROM users WHERE id=?').run(Number(id));
+    audit(actor, 'friend_deleted', username, 'permanent_delete');
+    db.exec('COMMIT');
+    return { id: Number(id), username };
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
 function recordTraffic(userId, up, down, source = 'ws-proxy', ts = now(), overhead = 0) {
   const u = Math.max(0, Math.round(Number(up) || 0));
   const d = Math.max(0, Math.round(Number(down) || 0));
@@ -874,6 +908,7 @@ module.exports = {
   adminExists, createAdmin, seedAdminFromEnv, getAdmin, updateAdminHash,
   friendCount, listUsers, getUser, getUserByUsername, getUserByToken, getVpnClient, getSubscription,
   createFriend, setFriendPassword, changeQuota, setUserState, revokeFriend,
+  setAllUsersUnlimited, deleteFriend,
   recordTraffic, trafficHistory, trafficTotals, trafficSummary, trafficRates, sessionHistory,
   issueApiTokens, findApiToken, rotateApiRefresh, revokeApiToken, revokeApiTokenById, purgeApiTokens,
   addResearchRun, listResearchRuns, addCarrierReport, listCarrierReports,

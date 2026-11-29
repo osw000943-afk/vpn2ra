@@ -237,6 +237,59 @@ function publicOrigin() {
   return `${scheme}://${ep.host}${ep.port && ep.port !== defaultPort ? `:${ep.port}` : ''}`;
 }
 
+const endpointCheckCache = new Map();
+function isPrivateOrLocalHost(host) {
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.local') || h === '::1') return true;
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h)) return true;
+  const m = h.match(/^172\.(\d+)\./);
+  if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
+  return false;
+}
+async function checkPublicEndpoint(token, uuid) {
+  const ep = publicEndpoint();
+  const origin = publicOrigin();
+  const key = `${ep.host}:${ep.port}|${token}`;
+  const cached = endpointCheckCache.get(key);
+  if (cached && Date.now() - cached.at < 60000) return cached.value;
+  let healthOk = false, subscriptionOk = false, uuidMatch = false, error = '';
+  try {
+    const r = await fetch(`${origin}/health`, { signal: AbortSignal.timeout(3000) });
+    healthOk = r.ok && (await r.json().catch(() => ({}))).ok === true;
+  } catch (e) { error = e.name || e.message; }
+  if (token) {
+    try {
+      const r = await fetch(`${origin}/api/sub/${encodeURIComponent(token)}?raw=1`, { signal: AbortSignal.timeout(3000) });
+      const text = (await r.text()).trim();
+      subscriptionOk = r.ok && text.startsWith('vless://');
+      uuidMatch = !!uuid && text.includes(uuid);
+    } catch (e) { error = error || (e.name || e.message); }
+  }
+  const privateHost = isPrivateOrLocalHost(ep.host);
+  const ok = healthOk && subscriptionOk && uuidMatch && !privateHost;
+  const reason = privateHost ? 'endpoint_is_loopback_or_private'
+    : !healthOk ? 'health_unreachable'
+      : !subscriptionOk || !uuidMatch ? 'subscription_from_different_instance'
+        : 'ok';
+  const fix = reason === 'endpoint_is_loopback_or_private'
+    ? 'Set SERVER_HOST/TIKTUNNEL_PUBLIC_TCP_HOST to the real public hostname that forwards to this instance.'
+    : reason === 'subscription_from_different_instance'
+      ? 'Deploy this code and the same DB/account on the public host, or point the client to the instance containing this UUID.'
+      : reason === 'health_unreachable'
+        ? 'Check public port forwarding and that the control server is running on the public host.'
+        : '';
+  const value = {
+    ok, reason, fix, error: error || null,
+    endpoint: publicEndpointString(), private_host: privateHost,
+    health_ok: healthOk, subscription_ok: subscriptionOk, uuid_match: uuidMatch,
+    checked_at: new Date().toISOString(),
+    note: 'Checked from the server against the configured public endpoint; client-side connectivity still must be verified on the device.'
+  };
+  if (endpointCheckCache.size > 200) endpointCheckCache.clear();
+  endpointCheckCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
 function vlessUri(u, deviceId = null) {
   const v = cdb.getVpnClient(u.id);
   const s = cdb.getSubscription(u.id);
@@ -691,7 +744,8 @@ app.post('/api/admin/users', async (req, reply) => {
   const displayName = typeof b.display_name === 'string' && b.display_name.trim()
     ? b.display_name.trim().slice(0, 60) : username;
   const rawQuota = typeof b.quota_gb === 'string' ? b.quota_gb.replace(',', '.').trim() : b.quota_gb;
-  const gb = rawQuota === '' || rawQuota === null || rawQuota === undefined ? 0 : Number(rawQuota);
+  const defaultGb = Number(envcfg.control.default_quota_gb || 0);
+  const gb = rawQuota === '' || rawQuota === null || rawQuota === undefined ? defaultGb : Number(rawQuota);
   if (!Number.isFinite(gb) || gb < 0 || gb > 10000) return reply.code(400).send({ ok: false, error: 'invalid_quota' });
   let expires = null;
   if (b.expires_at) {
@@ -711,6 +765,17 @@ app.post('/api/admin/users', async (req, reply) => {
   }
   await applyConfig().catch(() => {});
   return reply.code(201).send({ ok: true, user: publicUser(u) });
+});
+
+app.post('/api/admin/users/quota/unlimited-all', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  if (req.body?.confirm !== true) return reply.code(400).send({ ok: false, error: 'confirmation_required' });
+  const affected = cdb.setAllUsersUnlimited('admin');
+  for (const u of cdb.listUsers().filter((x) => !x.revoked_at)) {
+    cdb.notify({ userId: u.id, role: 'friend', type: 'quota', title: 'Quota không giới hạn',
+      body: 'Hạn mức dữ liệu tài khoản đã được đặt lại thành không giới hạn.' });
+  }
+  return reply.send({ ok: true, affected, quota_bytes: 0, note: '0 = unlimited' });
 });
 
 app.patch('/api/admin/users/:id', async (req, reply) => {
@@ -750,6 +815,18 @@ app.delete('/api/admin/users/:id', async (req, reply) => {
   closeUserConnections(u.id);
   await applyConfig().catch(() => {});
   return reply.send({ ok: true });
+});
+
+app.delete('/api/admin/users/:id/permanent', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  const id = Number(req.params.id);
+  const existing = cdb.getUser(id);
+  if (!existing) return reply.code(404).send({ ok: false, error: 'not_found' });
+  closeUserConnections(id);
+  const removed = cdb.deleteFriend(id, 'admin');
+  await applyConfig().catch(() => {});
+  cdb.securityEvent('admin', 'permanent_delete', existing.username, clientIp(req), 'account_and_related_data_removed');
+  return reply.send({ ok: true, deleted: removed });
 });
 
 app.post('/api/admin/users/:id/quota', async (req, reply) => {
@@ -1090,6 +1167,7 @@ app.get('/api/vpn/config', async (req, reply) => {
     config: uri ? parseVlessConfig(uri) : null,
     full_tunnel: profile ? profile.config : null,
     profile_meta: profile ? profile.meta : null,
+    endpoint_check: sub ? await checkPublicEndpoint(sub.token, cdb.getVpnClient(u.id)?.uuid) : null,
     mode: control.publicTransport
   });
 });
@@ -1181,10 +1259,12 @@ app.get('/api/friend/import', async (req, reply) => {
   const subUrl = `${origin}/api/sub/${s.token}${deviceId && !tcpPublic ? `?device=${deviceId}` : ''}`;
   const remark = String(u.display_name || u.username).replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) || 'TikTunnel';
   const serverReady = processAlive(readPid('sing-box.pid'));
-  cdb.securityEvent('friend', 'import_link_issued', String(u.id), clientIp(req), `mode=${control.vpn_mode}`);
+  const endpointCheck = await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid);
+  cdb.securityEvent('friend', 'import_link_issued', String(u.id), clientIp(req), `mode=${control.vpn_mode} endpoint_ok=${endpointCheck.ok}`);
   return reply.header('Cache-Control', 'no-store').send({
     ok: true,
     server_ready: serverReady,
+    endpoint_check: endpointCheck,
     account_ready: true,
     ready: serverReady && cdb.activeVpnUsers().some((x) => x.id === u.id),
     remaining_bytes: Math.max(0, (u.quota_bytes || 0) - (u.used_upload || 0) - (u.used_download || 0)),
@@ -1495,6 +1575,20 @@ app.post('/api/friend/password', async (req, reply) => {
   return reply.send(body);
 });
 
+app.delete('/api/friend/account', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  if (!a.user.password_hash || !await bcrypt.compare(String(req.body?.password || ''), a.user.password_hash)) {
+    return reply.code(401).send({ ok: false, error: 'invalid_password' });
+  }
+  if (req.body?.confirm !== true) return reply.code(400).send({ ok: false, error: 'confirmation_required' });
+  closeUserConnections(a.user.id);
+  cdb.deleteFriend(a.user.id, a.user.username);
+  await applyConfig().catch(() => {});
+  clearSessionCookie(reply);
+  cdb.securityEvent('friend', 'account_self_deleted', clientIp(req), 'permanent_delete');
+  return reply.send({ ok: true, deleted: { id: a.user.id, username: a.user.username } });
+});
+
 app.get('/api/friend/devices', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const p = page(req.query, 20, 50);
@@ -1774,6 +1868,77 @@ app.get('/api/monitor/network', async (req, reply) => {
 app.get('/api/monitor/performance', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
   return reply.send({ ok: true, metrics: cdb.metrics(120), note: 'Observed values from this host only.' });
+});
+
+function sseSession(req, reply, role) {
+  const s = sessionFor(req);
+  if (!s || s.role !== role || !sessionUsable(s)) {
+    reply.code(401).send({ ok: false, error: 'unauthorized' });
+    return null;
+  }
+  return s;
+}
+function startSse(req, reply, s, intervalMs, producer) {
+  reply.hijack();
+  const raw = reply.raw;
+  raw.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  raw.write('retry: 3000\n\n');
+  let closed = false;
+  const send = (event, data) => {
+    if (closed || raw.destroyed) return;
+    raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  const tick = () => {
+    if (closed || raw.destroyed) return;
+    try {
+      const payload = producer(s);
+      if (payload?.gone) { send('gone', payload); closed = true; clearInterval(timer); raw.end(); return; }
+      send('update', payload);
+    } catch (e) {
+      send('stream_error', { message: e.message });
+    }
+  };
+  send('ready', { ts: new Date().toISOString(), interval_ms: intervalMs });
+  const timer = setInterval(tick, intervalMs);
+  timer.unref();
+  const heartbeat = setInterval(() => { if (!closed && !raw.destroyed) raw.write(': keep-alive\n\n'); }, 15000);
+  heartbeat.unref();
+  req.raw.on('close', () => { closed = true; clearInterval(timer); clearInterval(heartbeat); });
+}
+app.get('/api/friend/stream', async (req, reply) => {
+  const s = sseSession(req, reply, 'friend'); if (!s) return;
+  return startSse(req, reply, s, 1000, (sesh) => {
+    const u = cdb.getUser(sesh.user_id);
+    if (!u || u.revoked_at || u.enabled !== 1) return { gone: true, reason: 'account_unavailable' };
+    const live = liveStats(u);
+    return {
+      ts: new Date().toISOString(),
+      live,
+      account: {
+        enabled: u.enabled === 1, exhausted: u.exhausted === 1,
+        quota_bytes: u.quota_bytes || 0, used_upload: u.used_upload || 0, used_download: u.used_download || 0,
+        expires_at: u.expires_at || null
+      }
+    };
+  });
+});
+app.get('/api/admin/stream', async (req, reply) => {
+  const s = sseSession(req, reply, 'admin'); if (!s) return;
+  return startSse(req, reply, s, 2000, () => {
+    const connections = cdb.db.prepare('SELECT COUNT(*) AS n FROM connection_sessions WHERE ts_end IS NULL').get();
+    return {
+      ts: new Date().toISOString(),
+      server: systemStats(),
+      sing_box: processAlive(readPid('sing-box.pid')),
+      open_connections: Number(connections?.n || 0),
+      friends: cdb.listUsers().filter((u) => !u.revoked_at).length
+    };
+  });
 });
 
 app.get('/api/transport', async (req, reply) => {

@@ -1,7 +1,7 @@
 {
   "branch": "api24",
-  "measured_at": "2026-11-29T11:23:45.114Z",
-  "duration_ms": 95,
+  "measured_at": "2026-11-29T11:49:12.025Z",
+  "duration_ms": 276,
   "config": {
     "enabled": true,
     "host": "api24-normal-alisg.tiktokv.com",
@@ -10,8 +10,8 @@
   },
   "dns": {
     "a": [
-      "172.66.1.232",
-      "162.159.141.236"
+      "162.159.141.236",
+      "172.66.1.232"
     ],
     "aaaa": [
       "2a06:98c1:58::1e4",
@@ -30,19 +30,19 @@
     "443": {
       "ok": true,
       "port": 443,
-      "ms": 4.4,
+      "ms": 8.06,
       "error": null
     },
     "port_80": {
       "ok": true,
       "port": 80,
-      "ms": 4.68,
+      "ms": 4.25,
       "error": null
     }
   },
   "tls": {
     "ok": true,
-    "ms": 26.76,
+    "ms": 15.01,
     "protocol": "TLSv1.3",
     "alpn": "h2",
     "authorized": true,
@@ -65,43 +65,43 @@
   },
   "http1": {
     "ok": true,
-    "ms": 42.51,
+    "ms": 54.11,
     "path": "/",
     "http_version": "1.1",
     "status": 404,
     "server": "cloudflare",
-    "cf_ray": "a6213df6a9f6f910-SIN",
+    "cf_ray": "a621633e0d1644bd-SIN",
     "content_type": "text/html",
     "alt_svc": "h3=\":443\"; ma=86400"
   },
   "http2": {
     "ok": true,
-    "ms": 72.45,
+    "ms": 38.24,
     "path": "/",
     "status": 404,
     "server": "cloudflare",
-    "cf_ray": "a6213df6cb7c3f8c-SIN",
+    "cf_ray": "a621633dfeb3f910-SIN",
     "content_type": "text/html",
     "alt_svc": "h3=\":443\"; ma=86400"
   },
   "websocket": {
     "root": {
       "ok": true,
-      "ms": 46.68,
+      "ms": 52.37,
       "path": "/",
       "status": 404,
       "upgraded": false,
       "server": "cloudflare",
-      "cf_ray": "a6213df6ce0f55ec-SIN"
+      "cf_ray": "a621633e0b073f8c-SIN"
     },
     "vpn_path": {
       "ok": true,
-      "ms": 44.95,
+      "ms": 37.28,
       "path": "/vpn",
       "status": 404,
       "upgraded": false,
       "server": "cloudflare",
-      "cf_ray": "a6213df6bb7ab954-SIN"
+      "cf_ray": "a621633e0971ab67-SIN"
     }
   },
   "classification": {
@@ -120,8 +120,8 @@
     ],
     "dns_destination": {
       "a": [
-        "172.66.1.232",
-        "162.159.141.236"
+        "162.159.141.236",
+        "172.66.1.232"
       ],
       "aaaa": [
         "2a06:98c1:58::1e4",
@@ -133,20 +133,20 @@
     },
     "asn": [
       {
-        "ip": "172.66.1.232",
-        "asn": "13335",
-        "prefix": "172.66.0.0/22",
-        "country": "US",
-        "registry": "arin",
-        "allocated": "2015-02-25"
-      },
-      {
         "ip": "162.159.141.236",
         "asn": "13335",
         "prefix": "162.159.128.0/19",
         "country": "US",
         "registry": "arin",
         "allocated": "2013-05-23"
+      },
+      {
+        "ip": "172.66.1.232",
+        "asn": "13335",
+        "prefix": "172.66.0.0/22",
+        "country": "US",
+        "registry": "arin",
+        "allocated": "2015-02-25"
       }
     ],
     "role": "cloudflare_cdn_edge",

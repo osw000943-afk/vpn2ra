@@ -156,7 +156,7 @@ Trả cấu hình để app tạo NetworkExtension. Ví dụ rút gọn:
 
 - Dùng Bearer cho mọi request; lưu token trong Keychain, không UserDefaults. refresh khi `401 invalid_refresh`/hết hạn.
 - Giữ HTTP keep-alive (server `keepAliveTimeout=72s`, `connectionTimeout=30s`). Không mở connection mới cho mỗi poll.
-- Poll: `/api/friend/live` mỗi 1s là được; `/api/vpn/metrics` mỗi 5–10s là đủ vì cửa sổ tốc độ 6s. `/api/net/ping` mỗi 10 tick như hiện tại.
+- Realtime: dùng `GET /api/friend/stream` (SSE, `event: update` mỗi 1s) cho biểu đồ tín hiệu tốc độ; fallback `/api/friend/live` khi SSE mất. `/api/vpn/metrics` mỗi 5–10s là đủ vì cửa sổ tốc độ 6s. `/api/net/ping` mỗi 10 tick như hiện tại. Admin dùng `GET /api/admin/stream` (2s).
 - Chọn URI `mode=tcp` (`/api/vpn/config.uri`) cho public port 23952: không TLS, không WebSocket — **nhanh nhất**. Chỉ dùng WS khi có reverse proxy TLS. Không bật `permessage-deflate`.
 - Không tự quy đổi byte giữa server và carrier; dùng `used_bytes` server làm số liệu quota, hiển thị số liệu carrier ở mục riêng nếu có.
 - Không coi `tunnel_active=false` là "mất kết nối" nếu app vừa connect nhưng chưa có traffic; hiển thị trạng thái local của NetworkExtension cho phần đó.

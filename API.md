@@ -45,13 +45,16 @@ Auth: session cookie `tiktunnel_session` (HttpOnly) hoặc `Authorization: Beare
 | GET | `/api/monitor/latency` | 6 concurrent real TCP probes (1.5s): current/average/peak/jitter/packet loss |
 | GET | `/api/diagnostics/run` | 10 real checks (DNS/TCP/TLS/TikTok CDN/WS/VLESS/auth/subscription/server/client) with status, duration, cause and fix; 6/min |
 | PATCH | `/api/admin/users/:id` | `{display_name,enabled,expires_at,uuid}` |
-| DELETE | `/api/admin/users/:id` | revoke friend and VPN access |
+| DELETE | `/api/admin/users/:id` | revoke friend and VPN access (keeps history) |
+| DELETE | `/api/admin/users/:id/permanent` | permanently delete account and all related data (CSRF, irreversible) |
+| POST | `/api/admin/users/quota/unlimited-all` | `{confirm:true}` — set every active account to quota 0 (unlimited) |
 | POST | `/api/admin/users/:id/quota` | `{action:set|add|reduce|reset,gb}` — `set` replaces, `add`/`reduce` adjust by `gb`, `reset` sets quota to 0 (unlimited); `exhausted` is recomputed |
 | POST | `/api/admin/users/:id/disable` | disable + close connections |
 | POST | `/api/admin/users/:id/enable` | enable (clears exhausted) |
 | POST | `/api/admin/users/:id/password` | `{password}` reset friend password |
 | POST | `/api/admin/password` | `{password}` change admin password |
 | GET | `/api/admin/audit` | audit log |
+| GET | `/api/admin/stream` | SSE: server metrics, WS active connections and friend count every 2 s |
 
 ## Friend
 
@@ -60,9 +63,11 @@ Auth: session cookie `tiktunnel_session` (HttpOnly) hoặc `Authorization: Beare
 | GET | `/api/friend/me` | own account only (no `uuid`/`subscription_token`) |
 | GET | `/api/friend/usage` | own traffic + history |
 | GET | `/api/friend/vpn` | own VLESS URI and active state |
-| GET | `/api/friend/live` | live in-flight usage + current up/down speed (bytes/s) + remaining bytes; poll every 5 s |
+| GET | `/api/friend/live` | live in-flight usage + current up/down speed (bytes/s) + remaining bytes; poll every 5 s (fallback) |
+| GET | `/api/friend/stream` | SSE: measured live speed + quota every 1 s (`event: update`/`gone`) |
+| DELETE | `/api/friend/account` | `{password,confirm:true}` permanently delete own account (CSRF, irreversible) |
 | GET | `/api/friend/export?device` | download `tiktunnel-<username>.txt` (one VLESS link per line) for Shadowrocket file import |
-| GET | `/api/friend/import?device` | validate session/quota/server, return VLESS URI, subscription URL and Shadowrocket deep links (`shadowrocket://add/...`, `sub://BASE64#remark`) |
+| GET | `/api/friend/import?device` | validate session/quota/server, return VLESS URI, subscription URL and Shadowrocket deep links (`shadowrocket://add/...`, `sub://BASE64#remark`); includes `endpoint_check` with real health/subscription/UUID verification against the configured public host |
 | GET | `/api/friend/devices?limit&offset` | own devices from real VPN sessions, with status |
 | PATCH | `/api/friend/devices/:id` | rename own device `{name}` (CSRF) |
 | POST | `/api/friend/devices/register` | register device identity `{id,name,platform,kind,mobile\|tablet\|desktop\|unknown,agent_hash,client_version}` (CSRF); raw User-Agent is never stored, only a short hash |

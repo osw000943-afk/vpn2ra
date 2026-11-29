@@ -17,7 +17,7 @@ Mỗi tab là một builder async; khi chuyển tab: chạy cleanup (clear inter
 - Chống treo loading: timeout API 9s (boot 8s), timeout builder 12s, nút Thử lại ở error state và boot, boot-guard thay spinner sau 10s nếu script lỗi.
 - Tab bar: ngang, cuộn được trên iPhone, active state rõ.
 - Card/stat: border + shadow nhẹ, spacing nhất quán; `tabular-nums` cho số liệu.
-- Thanh quota: fill đổi màu theo ngưỡng 75%/90%; live speed cập nhật mỗi 5s.
+- Thanh quota: fill đổi màu theo ngưỡng 75%/90%; live speed cập nhật qua SSE mỗi 1s với biểu đồ tín hiệu tốc độ, fallback poll 2s.
 - **Gauge tốc độ**: SVG arc 251.3px + kim xoay -90°→+90°, số Mbps trung tâm, cập nhật theo từng chunk; paths màu theo ngưỡng.
 - Network Test: mode toggle (VPN mặc định), 6 ô chỉ số, biểu đồ đường down/up, START/STOP/TEST AGAIN, modal cảnh báo ~5 MB.
 - Devices: bảng trạng thái Active/Idle/Offline/Unknown, rename qua modal, empty state giải thích nguồn dữ liệu.
