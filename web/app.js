@@ -59,7 +59,7 @@ function randomId() {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
-const CLIENT_VERSION = '2.2.0';
+const CLIENT_VERSION = '2.3.0';
 function deviceId() {
   let id = localStorage.getItem('tiktunnel_device_id');
   if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
@@ -809,6 +809,12 @@ async function friendView() {
         <li>Đặt <b>MTU = 1380</b> trong Settings → General nếu web treo sau khi kết nối.</li>
         <li>Nếu bật VPN là mất hết mạng, thử nút <b>“Dùng IP”</b> ở trên — vẫn giữ Host header đúng.</li></ol>
         <p class="sub warn-note">Mình test từ server bằng socks client thành công; lỗi “mất hết mạng” thường nằm ở cài đặt Route/DNS của Shadowrocket trên iPhone, không phải endpoint.</p></div>
+      <div class="card" style="border-color:var(--accent)"><div class="live-head"><h2>Auto-Smart Node <span class="pill ok">sing-box</span></h2>
+        <span class="pill ${d.smart?.ready ? 'ok' : 'warn'}">${d.smart?.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</span></div>
+        <p class="sub">${esc(d.smart?.meta?.auto || '')}</p>
+        <p class="sub">${esc(d.smart?.meta?.client_support || '')}</p>
+        ${d.smart?.ready ? `<div class="row" style="margin-top:12px"><button id="smart-dl">Tải Smart profile</button>
+          <button class="ghost" id="smart-copy">Copy JSON</button></div>` : ''}</div>
       ${cards}<p class="sub">${esc(d.note || '')}</p>`,
       after: () => {
         document.querySelectorAll('[data-srv-add]').forEach(b => b.onclick = () => {
@@ -830,6 +836,16 @@ async function friendView() {
           if (!s?.link_ip) { toast('Không phân giải được IPv4 công khai'); return; }
           openDeepLink(s.link_ip); toast(`Đang mở Shadowrocket để thêm ${s.name} bằng IP`);
         });
+        const smartJson = d.smart?.ready ? JSON.stringify(d.smart.profile, null, 2) : '';
+        if (smartJson) {
+          document.getElementById('smart-dl').onclick = () => {
+            const blob = new Blob([smartJson], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob); a.download = 'tiktunnel-smart.json'; a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+          };
+          document.getElementById('smart-copy').onclick = () => copy(smartJson);
+        }
       } };
   }
 

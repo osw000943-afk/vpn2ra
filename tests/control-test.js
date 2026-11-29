@@ -118,7 +118,7 @@ async function main() {
   const ad = await api('/api/admin/devices', { cookie: admin.cookie });
   check('device endpoints RBAC', fd.status === 200 && ad.status === 200);
   const reg = await api('/api/friend/devices/register', { method: 'POST', cookie: f1.cookie, csrf: f1.data.csrf,
-    body: { id: devId, name: 'iPhone · Safari', platform: 'iOS', kind: 'mobile', agent_hash: 'a1b2c3d4e5f60718', client_version: '2.2.0' } });
+    body: { id: devId, name: 'iPhone · Safari', platform: 'iOS', kind: 'mobile', agent_hash: 'a1b2c3d4e5f60718', client_version: '2.3.0' } });
   const regRow = (await api('/api/friend/devices', { cookie: f1.cookie })).data.devices.find((d) => d.id === devId);
   check('device identity registration persists', reg.status === 200 && regRow && regRow.platform === 'iOS' &&
     regRow.kind === 'mobile' && regRow.name === 'iPhone · Safari');

@@ -1,7 +1,7 @@
 # TikTunnl Optimization & Hardening Report
 
 Generated: 2026-11-29 (UTC)
-Project: `/workspaces/vpn2ra` — TikTunnel Control v2.2.0
+Project: `/workspaces/vpn2ra` — TikTunnel Control v2.3.0
 Runtime: Node v24.22.2, npm 11.19.1, sing-box 1.14.5, Linux codespace
 
 ## 1. Scope and constraints honoured

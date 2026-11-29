@@ -509,6 +509,40 @@ function buildGamingProfile(u, deviceId = null, opts = {}) {
   };
 }
 
+function buildSmartProfile(u, deviceId = null, opts = {}) {
+  const full = buildFullTunnelProfile(u, deviceId, opts);
+  const gaming = buildGamingProfile(u, deviceId, opts);
+  if (!full || !gaming) return null;
+  const config = JSON.parse(JSON.stringify(full.config));
+  const nodeUset = { ...JSON.parse(JSON.stringify(full.config.outbounds[0])), tag: 'node-uset' };
+  const nodeGaming = { ...JSON.parse(JSON.stringify(gaming.config.outbounds[0])), tag: 'node-gaming' };
+  config.outbounds = [
+    nodeUset,
+    nodeGaming,
+    { type: 'urltest', tag: 'auto', outbounds: ['node-uset', 'node-gaming'],
+      url: 'https://www.apple.com', interval: '3m', tolerance: 50 },
+    { type: 'selector', tag: 'select', outbounds: ['auto', 'node-uset', 'node-gaming'], default: 'auto' },
+    { type: 'direct', tag: 'direct' },
+    { type: 'block', tag: 'block' }
+  ];
+  for (const server of config.dns?.servers || []) {
+    if (server.detour === 'proxy') server.detour = 'auto';
+  }
+  config.route.final = 'auto';
+  return {
+    config,
+    meta: {
+      profile: 'tiktunnel-smart',
+      nodes: ['uset', 'gaming'],
+      auto: 'urltest measures both nodes against https://www.apple.com every 3 minutes; tolerance 50ms prevents flapping',
+      failover: 'if one node fails its health check, sing-box routes through the other automatically',
+      selector: 'the "select" outbound lets the user force auto/uset/gaming manually',
+      client_support: 'sing-box desktop/Android/macOS only. Shadowrocket does not support urltest/selector groups — use the plain VLESS URI there.',
+      honesty: 'The server cannot know which node is faster for your device; the client measures it locally. No fake speed claim.'
+    }
+  };
+}
+
 let applyChain = Promise.resolve();
 function applyConfig() {
   applyChain = applyChain.catch(() => {}).then(() => new Promise((resolve, reject) => {
@@ -1294,6 +1328,15 @@ app.get('/api/friend/gaming/profile', async (req, reply) => {
   return reply.header('Cache-Control', 'no-store').send({ ok: true, ...profile });
 });
 
+app.get('/api/friend/smart/profile', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  const u = cdb.getUser(a.user.id) || a.user;
+  if (!accountReady(u)) return reply.code(403).send({ ok: false, error: 'account_not_ready' });
+  const profile = buildSmartProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  if (!profile) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ...profile });
+});
+
 app.get('/api/friend/servers', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const u = cdb.getUser(a.user.id) || a.user;
@@ -1305,9 +1348,12 @@ app.get('/api/friend/servers', async (req, reply) => {
   const endpointCheck = s ? await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid) : null;
   const full = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   const gaming = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  const smart = buildSmartProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   return reply.header('Cache-Control', 'no-store').send({
     ok: true,
     endpoint_check: endpointCheck,
+    smart: smart ? { ready: true, profile: smart.config, meta: smart.meta } : { ready: false },
+    smart_profile_url: `/api/friend/smart/profile${req.query.tfo === '1' ? '?tfo=1' : ''}`,
     servers: [
       { id: 'uset', name: 'uset', label: 'Tài khoản chính', kind: 'main', ready: !!uri && !!full,
         uri, uri_ip: uriIp, profile: full?.config || null, meta: full?.meta || null,

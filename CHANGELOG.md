@@ -1,5 +1,21 @@
 # CHANGELOG.md
 
+## 2.3.0 — Auto-Smart Node, Shadowrocket fallback và ổn định client
+
+### Added
+- `GET /api/friend/smart/profile`: sing-box profile với nhóm `urltest` (`auto`) đo `https://www.apple.com` mỗi 3 phút, `tolerance=50ms`, và nhóm `selector` để ép tay `auto`/`uset`/`gaming`. Tự failover khi một node chết.
+- Tab **Servers** có card Smart Profile (tải/copy JSON), nút **Add bằng IP** (giữ Host gốc) và hướng dẫn cấu hình Shadowrocket: Route=Global, Remote DNS, tắt IPv6, MTU 1380.
+- VLESS URI có `flow=none`; response import/servers trả `uri_ip` dự phòng cho iPhone bị lỗi DNS/IPv6.
+- `tests/smart-test.js` kiểm tra cấu hình thật bằng `sing-box check` và chạy traffic thật qua nhóm `auto`.
+
+### Changed
+- Bỏ `domain_strategy` deprecated trên sing-box 1.14; dùng `domain_resolver: local-dns` + DNS `strategy: ipv4_only`.
+- Full-tunnel DNS có resolver dự phòng, LAN/private IP đi direct, MTU mặc định 1380 để giảm fragmentation và giữ web nội bộ dùng được khi bật VPN.
+- Phiên bản nâng lên **2.3.0** (`package.json`, `package-lock.json`, `CLIENT_VERSION`).
+
+### Verified
+- `npm run test:all`: 203 checks PASS, không có FAIL. Test tốc độ thực trên `vn-hn.cldcode.host:23952`: cả `uset` và `gaming` đều 200; 100 MB ~7–10 s tùy lần đo.
+
 ## 2.4.0 — Real TLS/WSS transport, hardened VPN core
 
 ### Added

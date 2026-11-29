@@ -71,6 +71,7 @@ Auth: session cookie `tiktunnel_session` (HttpOnly) hoặc `Authorization: Beare
 | GET | `/api/friend/import?device` | validate session/quota/server, return VLESS URI, subscription URL and Shadowrocket deep links (`shadowrocket://add/...`, `sub://BASE64#remark`); includes `endpoint_check` with real health/subscription/UUID verification against the configured public host |
 | GET | `/api/friend/servers` | two-node list (`uset` + `gaming`) with URI/profile per node |
 | GET | `/api/friend/gaming/profile` | UDP-first gaming profile (xudp, IPv4-only, low MTU, LAN/DNS direct) |
+| GET | `/api/friend/smart/profile` | sing-box Smart profile: `urltest` auto selector giữa `uset` và `gaming`, tự failover |
 | GET | `/api/friend/game/ping?host&port&samples` | SSRF-safe TCP ping to a public game host:port |
 | GET | `/api/friend/devices?limit&offset` | own devices from real VPN sessions, with status |
 | PATCH | `/api/friend/devices/:id` | rename own device `{name}` (CSRF) |
