@@ -1,5 +1,25 @@
 # CHANGELOG.md
 
+## 2.3.3 — Tách vai trò VPS / website / client, chặn endpoint localhost
+
+### Fixed
+- Bỏ fallback `localhost` trong `publicEndpoint()` và `config/runtime.js`: endpoint client không bao giờ tự động là localhost khi thiếu `SERVER_HOST`.
+- Thêm `TIKTUNNEL_REQUIRE_PUBLIC_ENDPOINT=1` (mặc định trong `.env.example`): từ chối tạo URI VLESS và "Khớp cài đặt" khi host là loopback/private.
+- `config-export` từ chối mọi server `localhost`/`127.*`/LAN (`private_endpoint`) — không xuất cấu hình client không dùng được.
+
+### Added
+- API quản lý VPN Core (admin + CSRF + rate limit + audit, chỉ gọi script có sẵn): `GET /api/admin/vpn/status`, `GET /api/admin/vpn/health`, `POST /api/admin/vpn/start|stop|restart`. `stop`/`restart` trả response trước rồi chạy detached vì dừng cả tiến trình control.
+- UI Admin → Monitoring → **VPN Core trên VPS**: trạng thái sing-box/port-mux/watchdog, endpoint public, cảnh báo localhost/LAN, nút Status/Health/Start/Stop/Restart.
+- `/api/friend/servers` trả `vpn_server` (nguồn metadata thật từ VPN Core) cho "Khớp cài đặt".
+- `scripts/vps-preflight.sh` (`npm run vps:preflight`) — kiểm tra DNS/TCP/health/discovery và quyền SSH, **read-only**, không đụng SSH/firewall/mạng.
+- `tests/vpn-architecture-test.js` (23 checks).
+
+### Docs
+- `DEPLOYMENT.md` phân biệt rõ Website quản lý / VPN Core trên VPS / VPN Client iOS; hướng dẫn deploy cùng DB và kiểm thử client ngoài (bắt buộc trước nghiệm thu).
+
+### Verified
+- `npm run test:all`: **341 checks PASS, 0 FAIL** (trước: 316).
+
 ## 2.3.2 — Khớp cài đặt: Shadowrocket và V2BOX
 
 ### Added

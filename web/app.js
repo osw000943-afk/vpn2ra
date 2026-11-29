@@ -69,7 +69,7 @@ function randomId() {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
-const CLIENT_VERSION = '2.3.2';
+const CLIENT_VERSION = '2.3.3';
 function deviceId() {
   let id = localStorage.getItem('tiktunnel_device_id');
   if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
@@ -890,6 +890,7 @@ async function friendView() {
         <p class="sub warn-note">Mình test từ server bằng socks client thành công; lỗi “mất hết mạng” thường nằm ở cài đặt Route/DNS của Shadowrocket trên iPhone, không phải endpoint.</p></div>
       <div class="card"><div class="live-head"><h2>Khớp cài đặt</h2><span class="sub">iOS · dùng chung cấu hình server ở trên</span></div>
         <p class="sub">Chọn server rồi chọn ứng dụng để xuất cấu hình thật. Không đổi UUID, host, port, network, TLS, SNI, path hay Host header; không tự bật TLS khi cấu hình gốc không dùng TLS.</p>
+        <p class="sub">Nguồn: VPN Core <span class="mono">${esc(d.vpn_server?.string || '—')}</span>${d.vpn_server?.private_host ? ' <span class="pill bad">endpoint localhost/LAN — client bên ngoài không dùng được</span>' : ''}</p>
         <label class="sub" for="match-server">Server cần xuất</label>
         <select id="match-server" style="margin-top:6px">${d.servers.map((s, i) => `<option value="${i}">${esc(s.server_name || s.name)}</option>`).join('')}</select>
         <div class="match-grid">
@@ -956,6 +957,10 @@ async function friendView() {
           if (!exporter || typeof exporter.serialize !== 'function') {
             matchResult.innerHTML = '<p class="sub warn-note">Chưa tải được module chuyển đổi cấu hình. Hãy tải lại trang.</p>';
             toast('Chưa tải được module cấu hình'); return;
+          }
+          if (d.vpn_server?.private_host && d.vpn_server?.strict_public) {
+            matchResult.innerHTML = '<p class="sub warn-note">Từ chối xuất: SERVER_HOST đang là localhost/LAN. Hãy đặt hostname public của VPS trước khi tạo cấu hình cho iOS.</p>';
+            toast('Endpoint không phải public'); return;
           }
           const idx = Number(document.getElementById('match-server').value || 0);
           const source = d.servers[idx];
@@ -1247,18 +1252,53 @@ async function adminView() {
         : emptyState('Chưa có kết nối VLESS nào được ghi nhận')}</div>`, after: null };
   }
   async function monitoring() {
-    const m = await api('/api/monitor/server');
+    const [m, vpn] = await Promise.all([api('/api/monitor/server'), api('/api/admin/vpn/status')]);
     return { html: `<div class="card"><h2>Server Monitoring</h2><div class="live-grid six">
       <div class="live-item"><span>CPU</span><b id="mon-cpu">${m.cpu_pct}%</b></div><div class="live-item"><span>RAM</span><b id="mon-ram">${(m.ram_used_kb / 1048576).toFixed(2)} GB</b></div>
       <div class="live-item"><span>Disk free</span><b id="mon-disk">${gb(m.disk_free)}</b></div><div class="live-item"><span>Uptime</span><b id="mon-up">${Math.floor(m.uptime_s / 60)} min</b></div>
       <div class="live-item"><span>API latency</span><b id="mon-lat">${m.api_latency_ms} ms</b></div><div class="live-item"><span>sing-box</span><b id="mon-sb">${m.sing_box ? 'up' : 'down'}</b></div>
       <div class="live-item"><span>Open sessions</span><b id="mon-sess">—</b></div><div class="live-item"><span>Friends</span><b id="mon-friends">—</b></div>
       <div class="live-item"><span>WS active</span><b id="mon-ws">${m.ws?.active_connections ?? 0}</b></div></div></div>
+      <div class="card"><div class="live-head"><h2>VPN Core trên VPS</h2><span class="sub" id="vpn-endpoint">${esc(vpn.public_endpoint?.string || '—')}</span></div>
+        <div class="row" style="margin-top:10px"><span class="pill ${vpn.vpn_core?.sing_box ? 'ok' : 'bad'}">sing-box ${vpn.vpn_core?.sing_box ? 'up' : 'down'}</span>
+          <span class="pill ${vpn.vpn_core?.port_mux ? 'ok' : 'bad'}">port-mux ${vpn.vpn_core?.port_mux ? 'up' : 'down'}</span>
+          <span class="pill ${vpn.watchdog ? 'ok' : 'warn'}">watchdog ${vpn.watchdog ? 'up' : 'off'}</span>
+          <span class="pill ${vpn.public_endpoint?.private_host ? 'bad' : 'ok'}">${vpn.public_endpoint?.private_host ? 'endpoint localhost/LAN' : 'endpoint public'}</span></div>
+        ${vpn.public_endpoint?.private_host ? `<p class="sub warn-note">Endpoint đang là localhost/LAN. Client iOS bên ngoài không kết nối được; hãy đặt SERVER_HOST thành hostname public của VPS trước khi deploy, hoặc bật TIKTUNNEL_REQUIRE_PUBLIC_ENDPOINT=1 để chặn xuất cấu hình.</p>` : ''}
+        <p class="sub">Website này quản lý VPN Core chạy trên cùng VPS. Start/Stop/Restart dùng các script có sẵn; không đụng SSH, firewall hay cấu hình mạng.</p>
+        <div class="row" style="margin-top:10px"><button class="small" data-vpn-action="status">Trạng thái</button>
+          <button class="ghost small" data-vpn-action="health">Health</button>
+          <button class="ghost small" data-vpn-action="start">Start</button>
+          <button class="ghost small" data-vpn-action="stop">Stop</button>
+          <button class="ghost small" data-vpn-action="restart">Restart</button></div>
+        <pre id="vpn-action-result" class="mono" style="white-space:pre-wrap;margin-top:10px">Chưa có thao tác.</pre></div>
       <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ máy chủ</h2><span class="sub" id="mon-updated">Cập nhật —</span>
         <div class="chart-legend"><span><i class="legend-dot" style="background:#4f8cff"></i>Download</span><span><i class="legend-dot" style="background:#35d399"></i>Upload</span></div></div>
       <canvas id="monitor-speed-chart" height="130"></canvas>
       <p class="sub">Tốc độ tính từ tổng byte thực đo trên máy chủ (traffic_usage) theo thời gian cập nhật, không phải số giả lập. Dùng tổng tích luỹ nên đóng kết nối không làm số liệu tụt lại.</p></div>`,
       after: () => {
+        document.querySelectorAll('[data-vpn-action]').forEach(b => b.onclick = async () => {
+          const action = b.dataset.vpnAction;
+          const out = document.getElementById('vpn-action-result');
+          const original = b.textContent;
+          b.disabled = true; b.textContent = 'Đang chạy…';
+          out.textContent = `Đang thực hiện ${action}…`;
+          try {
+            const write = action === 'start' || action === 'stop' || action === 'restart';
+            const d = await api(`/api/admin/vpn/${action}`, write ? { method: 'POST', body: '{}' } : {});
+            out.textContent = JSON.stringify({
+              ok: d.ok, action, scheduled: d.scheduled || false,
+              ...(d.vpn_core ? { vpn_core: d.vpn_core } : {}),
+              ...(d.checks ? { checks: d.checks } : {}),
+              ...(d.note ? { note: d.note } : {}),
+              ...(d.error ? { error: d.error } : {})
+            }, null, 2).slice(0, 2000);
+            toast(write ? 'Đã gửi lệnh; kiểm tra lại trạng thái' : `Hoàn tất ${action}`);
+          } catch (e) {
+            out.textContent = `Lỗi: ${e.message}`;
+            toast(e.message);
+          } finally { b.disabled = false; b.textContent = original; }
+        });
         const chart = liveChart('monitor-speed-chart', [
           { label: 'Download', color: '#4f8cff' }, { label: 'Upload', color: '#35d399' }
         ]);

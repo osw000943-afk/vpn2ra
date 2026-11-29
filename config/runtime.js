@@ -154,11 +154,16 @@ const control = {
 if (!control.public_https_port) control.public_https_port = control.app_port;
 if (!control.public_tcp_port) control.public_tcp_port = control.app_port;
 
+// Never inject localhost as a client-facing endpoint. An unset host is an
+// error, not a silent fallback to a machine that external iOS clients cannot
+// reach. TIKTUNNEL_REQUIRE_PUBLIC_ENDPOINT=1 makes the control layer refuse to
+// generate client configs until a real public host is configured.
+control.require_public_endpoint = bool(env.TIKTUNNEL_REQUIRE_PUBLIC_ENDPOINT, false);
 if (control.public_transport === 'ws') {
-  if (!control.public_https_host) control.public_https_host = control.tls_hostname || 'localhost';
+  if (!control.public_https_host) control.public_https_host = control.tls_hostname || '';
   if (!control.tls_hostname) control.tls_hostname = control.public_https_host;
 }
-if (!control.public_tcp_host) control.public_tcp_host = control.public_https_host || 'localhost';
+if (!control.public_tcp_host) control.public_tcp_host = control.public_https_host || '';
 
 module.exports = {
   ROOT,

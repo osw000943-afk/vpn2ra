@@ -5,7 +5,7 @@ const path = require('node:path');
 const net = require('node:net');
 const dns = require('node:dns');
 const crypto = require('node:crypto');
-const { execFile } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const bcrypt = require('bcryptjs');
 const Fastify = require('fastify');
 const { WebSocketServer, WebSocket } = require('ws');
@@ -221,7 +221,7 @@ function sendConfigFile(reply, u, deviceId = null) {
 
 function publicEndpoint() {
   if (control.publicTransport === 'ws') {
-    const host = control.public_https_host || control.tls_hostname || 'localhost';
+    const host = control.public_https_host || control.tls_hostname || '';
     const port = Number(control.public_https_port || control.app_port || 443);
     return {
       transport: 'ws', host, port,
@@ -232,7 +232,7 @@ function publicEndpoint() {
   }
   return {
     transport: 'tcp',
-    host: control.publicTcpHost || control.public_https_host || 'localhost',
+    host: control.publicTcpHost || control.public_https_host || '',
     port: Number(control.publicTcpPort || control.app_port || 443),
     tls: false,
     sni: ''
@@ -308,6 +308,9 @@ function vlessUri(u, deviceId = null, opts = {}) {
   if (!v || !s) return null;
   const name = encodeURIComponent(opts.label || u.display_name);
   const ep = publicEndpoint();
+  // A client config pointing at loopback/LAN is never valid for an external
+  // iOS device. Refuse to mint one when strict public-endpoint mode is on.
+  if (control.require_public_endpoint && isPrivateOrLocalHost(ep.host)) return null;
   const server = opts.server || ep.host;
   if (ep.transport === 'tcp') {
     return `vless://${v.uuid}@${server}:${ep.port}?encryption=none&flow=none&type=tcp&security=none#${name}`;
@@ -694,6 +697,7 @@ app.get('/api', async () => ({
     ping: 'GET /api/net/ping',
     speedtests: 'GET /api/friend/speedtests',
     api24: 'GET /api/admin/api24, POST /api/admin/api24, POST /api/admin/api24/run, POST /api/admin/api24/bench, GET /api/admin/ledger',
+    vpn: 'GET /api/admin/vpn/status, GET /api/admin/vpn/health, POST /api/admin/vpn/start, POST /api/admin/vpn/stop, POST /api/admin/vpn/restart',
     report: 'GET /api/admin/report'
   },
   docs: 'APP_API.md'
@@ -1407,8 +1411,16 @@ app.get('/api/friend/servers', async (req, reply) => {
   const full = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   const gaming = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   const smart = buildSmartProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  const ep = publicEndpoint();
   return reply.header('Cache-Control', 'no-store').send({
     ok: true,
+    // Source of truth for "Khớp cài đặt": metadata of THIS VPN server (the
+    // instance that owns the account and the sing-box inbound), not a value
+    // typed into the browser.
+    vpn_server: { ...ep, string: publicEndpointString(),
+      private_host: isPrivateOrLocalHost(ep.host),
+      strict_public: control.require_public_endpoint === true,
+      source: 'vpn-core' },
     endpoint_check: endpointCheck,
     smart: smart ? { ready: true, profile: smart.config, meta: smart.meta } : { ready: false },
     smart_profile_url: `/api/friend/smart/profile${req.query.tfo === '1' ? '?tfo=1' : ''}`,
@@ -2473,6 +2485,84 @@ app.get('/api/admin/health', async (req, reply) => {
     process: { pid: process.pid, rss_kb: procRssKb(), fd_count: fdCount(), uptime_s: Math.floor(process.uptime()) },
     server_time: new Date().toISOString()
   });
+});
+
+// VPN Core lifecycle. The control website and the VPN core run on the same
+// VPS after deployment; these endpoints only call the existing fixed scripts.
+// No SSH keys, firewall rules or network settings are touched.
+const VPN_SCRIPTS = {
+  start: 'scripts/start.sh', stop: 'scripts/stop.sh',
+  restart: 'scripts/restart.sh', health: 'scripts/health-check.sh'
+};
+function vpnCoreStatus() {
+  const ep = publicEndpoint();
+  const sbPid = readPid('sing-box');
+  const muxPid = readPid('port-mux');
+  return {
+    ts: new Date().toISOString(),
+    vpn_core: {
+      sing_box: processAlive(sbPid), port_mux: processAlive(muxPid),
+      control: processAlive(process.pid),
+      pids: { sing_box: sbPid || null, port_mux: muxPid || null, control: process.pid }
+    },
+    public_endpoint: { ...ep, string: publicEndpointString(),
+      private_host: isPrivateOrLocalHost(ep.host),
+      strict_public: control.require_public_endpoint === true },
+    watchdog: processAlive(readPid('watchdog')),
+    mode: control.publicTransport,
+    tls: control.tls_enabled === true
+  };
+}
+function runVpnScript(action) {
+  const script = VPN_SCRIPTS[action];
+  if (!script) return Promise.resolve({ ok: false, error: 'invalid_action' });
+  return new Promise((resolve) => {
+    execFile('bash', [path.join(ROOT, script)], { timeout: 90000, maxBuffer: 64 * 1024 },
+      (err, stdout, stderr) => resolve({
+        ok: !err,
+        action,
+        exit_code: err ? (Number(err.code) || 1) : 0,
+        output: String(stdout || '').slice(-4000),
+        error: err ? String(stderr || err.message).slice(-1000) : ''
+      }));
+  });
+}
+app.get('/api/admin/vpn/status', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ...vpnCoreStatus() });
+});
+app.get('/api/admin/vpn/health', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  if (rateLimited(req, 'vpn_health', 10, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  const r = await runVpnScript('health');
+  const checks = r.output.split('\n').filter((l) => /^(PASS|FAIL)\s/.test(l)).map((l) => ({ ok: l.startsWith('PASS'), label: l.slice(5).trim() }));
+  return reply.header('Cache-Control', 'no-store').code(r.ok ? 200 : 503).send({
+    ok: r.ok, checks, failure_count: checks.filter((c) => !c.ok).length,
+    output: r.output, error: r.error || null, server_time: new Date().toISOString()
+  });
+});
+app.post('/api/admin/vpn/:action', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  const action = String(req.params.action || '').toLowerCase();
+  if (!Object.hasOwn(VPN_SCRIPTS, action) || action === 'health') {
+    return reply.code(400).send({ ok: false, error: 'invalid_action' });
+  }
+  if (rateLimited(req, 'vpn_action', 10, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  cdb.audit('admin', `vpn_core_${action}`, 'vpn-core', clientIp(req));
+  // stop/restart kill this very process; acknowledge first, then run the
+  // script detached so the browser still receives a response.
+  if (action === 'stop' || action === 'restart') {
+    setTimeout(() => {
+      try {
+        const child = spawn('bash', [path.join(ROOT, VPN_SCRIPTS[action])], { detached: true, stdio: 'ignore' });
+        child.unref();
+      } catch {}
+    }, 300).unref();
+    return reply.send({ ok: true, scheduled: true, action,
+      note: 'Lệnh đã được lên lịch; VPN core sẽ ngắt kết nối trong vài giây. Kiểm tra lại bằng /api/admin/vpn/status.' });
+  }
+  const r = await runVpnScript(action);
+  return reply.code(r.ok ? 200 : 500).send({ ok: r.ok, action, ...r });
 });
 
 app.get('/api/admin/metrics', async (req, reply) => {

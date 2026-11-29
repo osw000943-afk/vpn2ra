@@ -18,6 +18,17 @@
     return { ok: false, error, reason };
   }
 
+  // Client-facing configs must never point at loopback or a LAN address: an
+  // iOS device outside the server cannot route to them.
+  function isPrivateHost(host) {
+    const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (h === 'localhost' || h.endsWith('.local') || h === '::1') return true;
+    if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h)) return true;
+    const m = h.match(/^172\.(\d+)\./);
+    if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return true;
+    return /^(0\.|169\.254\.|100\.64\.)/.test(h);
+  }
+
   function validate(input) {
     if (!input || typeof input !== 'object') return fail('invalid_input', 'Thiếu dữ liệu cấu hình server.');
     const protocol = String(input.protocol || '').trim().toLowerCase();
@@ -29,6 +40,9 @@
     if (/[\s/@?#]/.test(server)) return fail('invalid_server', 'Địa chỉ server chứa ký tự không hợp lệ.');
     if (RESEARCH_ONLY_HOSTS.has(server.toLowerCase())) {
       return fail('research_only_host', 'Host này chỉ dùng cho nghiên cứu API24, không phải server VPN và không được xuất cấu hình.');
+    }
+    if (isPrivateHost(server)) {
+      return fail('private_endpoint', 'Endpoint là localhost/private IP; client iOS bên ngoài không kết nối được. Hãy dùng hostname public của VPS.');
     }
     const port = Number(input.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -87,5 +101,5 @@
     };
   }
 
-  return { validate, fail, SUPPORTED_PROTOCOLS, SUPPORTED_NETWORKS, RESEARCH_ONLY_HOSTS, UUID_RE };
+  return { validate, fail, isPrivateHost, SUPPORTED_PROTOCOLS, SUPPORTED_NETWORKS, RESEARCH_ONLY_HOSTS, UUID_RE };
 });

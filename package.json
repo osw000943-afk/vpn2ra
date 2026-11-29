@@ -1,6 +1,6 @@
 {
   "name": "tiktunnel-control",
-  "version": "2.3.2",
+  "version": "2.3.3",
   "private": true,
   "description": "Rootless TikTunnel Control: Fastify + SQLite + sing-box VLESS-WS, admin/friend dashboards and real-traffic quotas",
   "type": "commonjs",
@@ -19,7 +19,9 @@
     "test:smart": "node tests/smart-test.js",
     "test:system": "node tests/system-fix-test.js",
     "test:config-export": "node tests/config-export-test.js",
-    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js && node tests/account-management-test.js && node tests/gaming-test.js && node tests/security-test.js && node tests/smart-test.js && node tests/system-fix-test.js && node tests/config-export-test.js"
+    "test:vpn-architecture": "node tests/vpn-architecture-test.js",
+    "vps:preflight": "bash scripts/vps-preflight.sh",
+    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js && node tests/account-management-test.js && node tests/gaming-test.js && node tests/security-test.js && node tests/smart-test.js && node tests/system-fix-test.js && node tests/config-export-test.js && node tests/vpn-architecture-test.js"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",

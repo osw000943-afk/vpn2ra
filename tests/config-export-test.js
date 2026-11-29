@@ -21,7 +21,7 @@ function source(overrides = {}) {
   return {
     id: 'gaming', server_name: 'Gaming', server_type: 'gaming', kind: 'gaming',
     uri: exp.uri.fromConfig({
-      protocol: 'vless', uuid: UUID, server: '127.0.0.1', port: 23952,
+      protocol: 'vless', uuid: UUID, server: 'vpn.tiktunnel.example', port: 23952,
       network: 'tcp', tls: false, name: 'Gaming', ...overrides
     }),
     profile: null
@@ -40,7 +40,7 @@ async function main() {
     const r = exp.serialize(vless, app);
     check(`[${app}] VLESS TCP config is accepted`, r.ok && r.protocol === 'vless' && r.network === 'tcp', r.error || '');
     check(`[${app}] TLS is not invented when source has no TLS`, r.ok && r.tls === false && !/security=tls/.test(r.uri));
-    check(`[${app}] UUID / host / port are preserved`, r.ok && r.uri.includes(UUID) && r.server === '127.0.0.1' && r.port === 23952);
+    check(`[${app}] UUID / host / port are preserved`, r.ok && r.uri.includes(UUID) && r.server === 'vpn.tiktunnel.example' && r.port === 23952);
     check(`[${app}] display name comes from server metadata`, r.ok && r.server_name === 'Gaming' && r.uri.endsWith('#Gaming'));
   }
 
@@ -125,6 +125,11 @@ async function main() {
   check('unsupported protocol reported instead of wrong output', !badProto.ok && badProto.error === 'unsupported_protocol');
   const badNet = exp.serialize({ protocol: 'vless', server: 'x.example.com', port: 443, uuid: UUID, network: 'grpc' }, 'shadowrocket');
   check('unsupported transport reported', !badNet.ok && badNet.error === 'unsupported_network');
+  check('loopback endpoint is refused for external clients',
+    !exp.serialize({ protocol: 'vless', server: '127.0.0.1', port: 443, uuid: UUID, network: 'tcp' }, 'v2box').ok &&
+    exp.serialize({ protocol: 'vless', server: '127.0.0.1', port: 443, uuid: UUID, network: 'tcp' }, 'v2box').error === 'private_endpoint');
+  check('LAN endpoint is refused for external clients',
+    !exp.serialize({ protocol: 'vless', server: '192.168.1.10', port: 443, uuid: UUID, network: 'tcp' }, 'shadowrocket').ok);
   const badApp = exp.serialize(vless, 'unknown-app');
   check('unknown target app is rejected', !badApp.ok && badApp.error === 'unsupported_app');
 
