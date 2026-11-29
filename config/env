@@ -1,6 +1,7 @@
-# Cloudcode TCP mapping (public port -> internal port expected to be 1:1).
-# Values can be overridden by real environment variables at launch time.
-SERVER_HOST=vn-hn.cldcode.host
+# Deployment environment defaults.
+# Leave SERVER_HOST empty until you have your own hostname/certificate.
+# Values here can be overridden by .env or the real process environment.
+SERVER_HOST=
 SERVER_PORT=23952
 PROTOCOL=vless
 MAX_USERS=2

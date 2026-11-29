@@ -12,19 +12,19 @@
 | Headers | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, strict-ish CSP |
 | Subscription | 192-bit random token; WS path contains that token; revoked/exhausted → 404 and socket destroyed |
 | Secrets | `config/secrets.env` chmod 600 and gitignored; no UUID/token/password in logs or reports |
-| TLS | terminated at Cloudflare; no fake TLS, no disabled verification |
+| TLS | terminated by the built-in mux using a validated CA-signed certificate; strict SNI allow-list, TLS 1.2–1.3, no disabled verification; invalid cert stops startup |
 | Audit | account, quota, password, login and enforcement events in `audit_logs` |
 
 ## Deployment checklist
 
-1. Set `cookie_secure: true` once behind HTTPS.
-2. Confirm Cloudcode's policy for operating a private VPN before exposing the service.
-3. Keep the app port authenticated; never expose an unauthenticated admin API.
-4. Rotate admin/friend passwords after first setup and after restoring backups.
-5. Back up `database/control.db` before any VPN config change.
+1. Install a valid certificate for the public hostname; see `TLS.md`. `cookie_secure` follows TLS automatically in `auto` mode.
+2. Keep only the single mux port public; the Fastify and sing-box ports stay on loopback.
+3. Rotate admin/friend passwords after first setup and after restoring backups.
+4. Back up `database/control.db` before VPN/config changes (`scripts/backup.sh`).
+5. Confirm the hosting provider's policy before exposing a VPN service.
 
 ## Known gaps
 
-- The local build was tested over plain HTTP, so cookie `Secure` is off locally.
-- No external device test; TLS/SNI behavior through Cloudcode is not proven.
+- Local TLS tests use a TEST ONLY certificate; production TLS with a public CA and external client device is NOT TESTED in this workspace.
+- Plain TCP mode is unencrypted by design and must not be presented as a secure VPN.
 - CSRF token lives in `sessionStorage`; consider a non-CDN-hosted Chart.js build if you require a stricter CSP.

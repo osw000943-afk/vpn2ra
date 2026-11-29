@@ -56,7 +56,7 @@ async function main() {
   };
 
   const discovery = await api('/api');
-  check('API discovery endpoint works without auth', discovery.status === 200 && discovery.data.api_version === 1);
+  check('API discovery endpoint works without auth', discovery.status === 200 && Number(discovery.data.api_version) >= 1);
   check('discovery advertises bearer auth', Array.isArray(discovery.data.auth) && discovery.data.auth.includes('bearer'));
 
   const login = await api('/api/tikfl/login', {

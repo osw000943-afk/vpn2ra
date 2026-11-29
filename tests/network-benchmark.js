@@ -8,7 +8,10 @@ const net = require('node:net');
 const { ROOT } = require('../control/db');
 const envcfg = require('../config/runtime');
 
-const BASE = `http://127.0.0.1:${envcfg.serverPort || 23952}`;
+const C = envcfg.control;
+const BASE = C.public_transport === 'ws' && C.tls_enabled
+  ? `https://${C.public_https_host}:${C.public_https_port}`
+  : `http://${C.public_tcp_host}:${C.public_tcp_port}`;
 const OUT = path.join(ROOT, 'reports', 'runtime', 'network-benchmark.json');
 
 function tcpProbe(host, port, timeout = 3000) {
@@ -31,7 +34,8 @@ async function login(username, password) {
 async function main() {
   const credFile = path.join(ROOT, 'tests', 'runtime', 'test-credentials.json');
   const pw = fs.existsSync(credFile) ? JSON.parse(fs.readFileSync(credFile, 'utf8')).friend : null;
-  const users = await (await fetch(BASE + '/api/admin/users', { headers: { cookie: (await login(envcfg.adminUsername, envcfg.adminPassword)).cookie } })).json();
+  const admin = await login(envcfg.adminUsername, envcfg.adminPassword);
+  const users = await (await fetch(BASE + '/api/admin/users', { headers: { cookie: admin.cookie } })).json();
   const friend = users.users.find((u) => !u.revoked_at);
   if (!friend || !pw) throw new Error('friend credentials unavailable; run npm test first');
   const auth = await login(friend.username, pw);
@@ -50,7 +54,7 @@ async function main() {
     const secs = Number(process.hrtime.bigint() - t) / 1e9;
     downloads.push(+(buf.byteLength * 8 / secs / 1e6).toFixed(2));
   }
-  const targets = [['1.1.1.1', 443], ['8.8.8.8', 443], ['app-medium-1-ac2e.cldcode.host', 443]];
+  const targets = (C.probe_endpoints || []).map((e) => { const i = e.lastIndexOf(':'); return [e.slice(0, i), Number(e.slice(i + 1))]; });
   const probes = {};
   for (const [h, p] of targets) {
     const samples = [];
@@ -59,7 +63,7 @@ async function main() {
     probes[`${h}:${p}`] = { samples, average_ms: ok.length ? +(ok.reduce((a, b) => a + b, 0) / ok.length).toFixed(2) : null,
       peak_ms: ok.length ? Math.max(...ok) : null, packet_loss_pct: +((samples.length - ok.length) / samples.length * 100).toFixed(1) };
   }
-  const stats = await (await fetch(BASE + '/api/monitor/server', { headers: { cookie: (await login(envcfg.adminUsername, envcfg.adminPassword)).cookie } })).json();
+  const stats = await (await fetch(BASE + '/api/monitor/server', { headers: { cookie: admin.cookie } })).json();
   const sorted = [...apiRtt].sort((a, b) => a - b);
   const report = {
     measured_at: new Date().toISOString(),

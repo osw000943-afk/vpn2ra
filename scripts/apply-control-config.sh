@@ -22,7 +22,7 @@ setsid nohup "$ROOT/bin/sing-box" run -c "$ROOT/config/sing-box.json" \
   >> "$ROOT/logs/sing-box-stdout.log" 2>&1 < /dev/null &
 echo $! > "$SB_PID"
 
-port="$(node -p "require('$ROOT/config/control.json').singbox_ws_port")"
+port="$(node -p "require('$ROOT/config/runtime').control.singbox_ws_port")"
 wait_port "$port" || { echo "sing-box restart failed"; exit 1; }
 log_line "control config applied"
 echo "control config applied"

@@ -4,21 +4,22 @@
 
 | Component | Bind | Public? |
 |---|---|---|
-| Port mux (HTTP/VLESS sniffing) | `0.0.0.0:23952` | có — port public duy nhất |
+| Port mux (TLS/HTTP/WS/VLESS classification) | `0.0.0.0:23952` | có — port public duy nhất |
 | Control app (Fastify: web + API + speed endpoints) | `127.0.0.1:23950` | không |
 | sing-box VLESS-WS inbound (local/test) | `127.0.0.1:23954`, path `/vpn` | không |
 | sing-box VLESS-TCP inbound (public) | `127.0.0.1:23955` | không |
 | Admin API | cùng Fastify, `/api/admin/*` (session + CSRF) | qua mux |
 
-Port public duy nhất là 23952; mux chuyển HTTP tới Fastify và byte VLESS tới sing-box. Không sử dụng port public mới.
+Port public duy nhất là 23952. Với TLS, mux terminate TLS, validate SNI, chuyển HTTPS/WS tới Fastify và VLESS đã giải mã tới sing-box. Không có TLS thì mux phân loại plaintext HTTP và VLESS; chế độ này được ghi rõ là không mã hoá. Xem `TLS.md`.
 
 ## Request flow
 
 - `/`, `/admin`, `/friend` → SPA tĩnh (`web/index.html`, `app.js`, `style.css`), cache `no-store`.
 - `/api/*` → REST: session cookie `HttpOnly`/`SameSite=Strict`, CSRF cho mọi write, RBAC admin/friend, rate limit.
 - `/api/net/*` → endpoint đo tốc độ thật (xem `NETWORK_TEST.md`).
-- VLESS TCP → mux gom header đến đủ 18+ byte, đọc UUID ở byte 1–17, tính độ dài header VLESS (IPv4/domain/IPv6 + addons) để **trừ phần khung VLESS** khỏi byte tính quota, chuyển tới `127.0.0.1:23955`, ghi DB mỗi 2s/lúc đóng (flush một lần). Giới hạn `mux_max_connections` mặc định 2000.
-- `/vpn/<token>[.<device-id>]` (chỉ local/test) → WS upgrade tới `ws://127.0.0.1:23954/vpn`. Public forwarder chặn `Upgrade: websocket` nên không dùng cho client.
+- VLESS TCP (không TLS) → mux gom header đến đủ 18+ byte, đọc UUID ở byte 1–17, trừ khung VLESS khỏi byte tính quota, chuyển tới `127.0.0.1:23955`.
+- TLS → `tls.TLSSocket` kiểm tra SNI, sau đó luồng đã giải mã đi theo cùng bộ phân loại; TLS handshake metric ghi vào `logs/mux-status.json`.
+- `/vpn/<token>[.<device-id>]` → WSS upgrade public, Fastify xác thực token/quota rồi mở WS nội bộ tới `ws://127.0.0.1:23954/vpn`, đếm byte hai chiều và flush DB định kỳ. Oversized frame, idle, heartbeat và giới hạn kết nối được áp dụng.
 
 ## Shadowrocket flow
 
@@ -29,11 +30,11 @@ Port public duy nhất là 23952; mux chuyển HTTP tới Fastify và byte VLESS
 
 ## VPN transport
 
-- Public: VLESS TCP tới `vn-hn.cldcode.host:23952`, `security=none` — không có endpoint TLS nào forward tới app này; Cloudflare HTTPS trả 404 và forwarder chặn WS.
-- Local/test: WS nội bộ (`127.0.0.1:23952` → Fastify → `23954`) hoặc VLESS TCP qua mux.
-- `vpn_mode: ws` giữ cho inbound nội bộ; `public_transport: tcp` điều khiển URI công khai.
-- Device id chỉ dùng được trên đường WS (nằm trong path); VLESS TCP không mang device id. Xem `CONNECTIVITY_AUDIT.md`.
-- `vpn_mode: tcp` chỉ dùng khi provider có raw TCP thật.
+- Public với chứng chỉ hợp lệ: `vless://...@<host>:<port>?type=ws&security=tls&sni=<host>&path=%2Fvpn%2F<token>&host=<sni>`.
+- Không có chứng chỉ: `type=tcp&security=none`, được nhãn rõ là không mã hoá.
+- `vpn_mode: ws` giữ inbound nội bộ; `public_transport` điều khiển URI công khai.
+- Device id nằm trong WS path; VLESS TCP không mang device id.
+- `CONNECTIVITY_AUDIT.md` chỉ là lịch sử của hạ tầng cũ, không còn mô tả trạng thái hiện tại.
 
 ## Full Tunnel client profile
 
@@ -60,7 +61,7 @@ NetworkExtension target with the Packet Tunnel entitlement (not in this repo).
 
 ## Database (SQLite WAL, `database/control.db`)
 
-Migration `schema_migrations`: v1 schema gốc, v2 `devices`/`speed_tests`/`security_events` + cột device trên sessions, v3 cột traffic tích luỹ trên `devices`, v4 `notifications`, v5 `experimental_clients`, v6 metadata thiết bị, v7 `traffic_usage.overhead_bytes` + `research_runs` + `carrier_reports`. Không xoá/sửa dữ liệu cũ; quota không bị reset khi upgrade.
+Migration `schema_migrations`: v1–v7 như cũ, v8/v9 chỉnh khoá và dữ liệu, v10 thêm index cho traffic/session/device. WAL + `synchronous=NORMAL`, prepared-statement cache, `checkIntegrity()` dùng cho health/status. Không xoá/sửa dữ liệu cũ; quota không bị reset khi upgrade.
 
 Bảng chính: `admins`, `users`, `vpn_clients`, `subscriptions`, `traffic_usage`, `quota_history`, `connection_sessions`, `server_metrics`, `audit_logs`, `sessions`, `devices`, `speed_tests`, `security_events`.
 
@@ -73,4 +74,4 @@ Bảng chính: `admins`, `users`, `vpn_clients`, `subscriptions`, `traffic_usage
 
 ## Process model
 
-`scripts/start.sh` dùng `setsid nohup`; watchdog giám sát sing-box/control và có apply-lock tránh restart race. Không systemd/root.
+`scripts/start.sh` dùng `setsid nohup`; watchdog giám sát sing-box/control/mux, kiểm tra chứng chỉ và có restart budget/backoff. Không systemd/root.

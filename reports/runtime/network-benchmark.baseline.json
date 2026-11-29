@@ -1,0 +1,92 @@
+{
+  "measured_at": "2026-11-29T03:10:20.922Z",
+  "note": "Local loopback measurements to the TikTunnel endpoint. Not a substitute for iOS/Cloudcode client tests.",
+  "api_rtt_ms": {
+    "min": 0.84,
+    "median": 1.19,
+    "max": 2.83,
+    "samples": [
+      2.17,
+      1.43,
+      1.24,
+      1.42,
+      2.52,
+      2.83,
+      1.6,
+      1.13,
+      1.18,
+      1.11,
+      1.15,
+      1.19,
+      1.18,
+      0.91,
+      0.84,
+      1.2,
+      1.94,
+      1.01,
+      0.93,
+      0.84
+    ]
+  },
+  "download_mbps": {
+    "samples": [
+      923.15,
+      1059.91,
+      901.01,
+      974.92
+    ],
+    "median": 974.92
+  },
+  "bytes_transferred": 4194304,
+  "tcp_probes": {
+    "1.1.1.1:443": {
+      "samples": [
+        2.06,
+        1.46,
+        1.93,
+        2.03,
+        1.93,
+        1.98,
+        1.77,
+        2.42
+      ],
+      "average_ms": 1.95,
+      "peak_ms": 2.42,
+      "packet_loss_pct": 0
+    },
+    "8.8.8.8:443": {
+      "samples": [
+        1.99,
+        2.19,
+        1.82,
+        1.83,
+        1.53,
+        1.24,
+        1.92,
+        2
+      ],
+      "average_ms": 1.81,
+      "peak_ms": 2.19,
+      "packet_loss_pct": 0
+    },
+    "app-medium-1-ac2e.cldcode.host:443": {
+      "samples": [
+        9.54,
+        2.92,
+        2.99,
+        2.51,
+        2.48,
+        1.79,
+        1.9,
+        2.39
+      ],
+      "average_ms": 3.31,
+      "peak_ms": 9.54,
+      "packet_loss_pct": 0
+    }
+  },
+  "host": {
+    "cpu_pct": 36.79,
+    "ram_used_kb": 2784420
+  }
+}

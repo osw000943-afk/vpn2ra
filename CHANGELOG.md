@@ -1,5 +1,28 @@
 # CHANGELOG.md
 
+## 2.4.0 — Real TLS/WSS transport, hardened VPN core
+
+### Added
+- `control/tls.js`: certificate/key validation, expiry/not-yet-valid and key-match checks, SAN/SNI allow-list, TLS 1.2–1.3, hot reload by mtime/SIGHUP. Invalid certificates stop startup; there is no verification-disable option.
+- `control/port-mux.js`: one public listener classifies TLS, plaintext HTTP/WS, or VLESS and forwards each to the right backend; SNI rejection, connection limits, timeouts, TLS handshake metrics and `logs/mux-status.json`.
+- `tests/tls-ws-test.js` (25 checks) and `tests/tls-ws-benchmark.js`: strict CA verification, TLS 1.3, wrong-SNI rejection, HTTPS health/transport, WSS 101, 8 MiB VLESS-over-WSS transfer, UDP DNS through the tunnel, reconnect, oversized-frame rejection, traffic accounting and SQLite integrity.
+- New docs: `TLS.md`, `WEBSOCKET.md`, `DEPLOYMENT.md`; refreshed `CONFIGURATION.md`, `SECURITY.md`, `PERFORMANCE.md`, `README.md`.
+- Scripts: `gen-test-cert.sh`, `cert-check.sh`, `renew-cert.sh`, `install.sh`, `healthcheck.sh`, `benchmark.sh`; `status.sh` now reports observed mux state as well as environment-derived config.
+
+### Changed
+- `config/runtime.js` centralises every deployment value with env > `.env` > `config/env` > JSON precedence. `public_transport`/`tls_enabled` default to `auto`: WSS with TLS when a valid certificate exists, otherwise honest plaintext TCP.
+- VLESS URIs and full-tunnel profiles now support `type=ws`, `security=tls`, SNI/host, ALPN and configurable port/path; TUN MTU is configurable (`TIKTUNNEL_TUN_MTU`, default 1400).
+- Hardened WS proxy: max payload, global/per-user caps, handshake/idle/heartbeat timeouts, bounded queues, periodic traffic flush, connection accounting and close reasons.
+- SQLite: WAL/NORMAL synchronous, prepared statement cache, migration v10 indexes, expiry/quota filtering, validated `recordTraffic` and `checkIntegrity()`.
+- Diagnostics follow the active transport and no longer assume a third-party reverse proxy; TLS probes verify certificates.
+- Removed hardcoded third-party domains from active config; legacy audit documents are kept only as history.
+
+### Verified
+- `npm test` 39/39, `npm run test:core` 22/22, `npm run test:app` 37/37 (TCP mode).
+- `node tests/tls-ws-test.js` 25/25 with a TEST ONLY localhost certificate.
+- TCP benchmark: API median 0.95 ms, download 1201.19 Mbps. HTTPS: 1.26 ms / 714.32 Mbps. WSS tunnel: 777.15 Mbps, TLS handshake 3.76 ms, WSS upgrade 9.48 ms.
+- Production TLS and external client network remain NOT TESTED: no public domain/CA or device was available in this workspace.
+
 ## 2.3.0 — Đo data chuẩn hơn, định danh thiết bị, ổn định đường chuyền
 
 ### Added

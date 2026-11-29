@@ -1,109 +1,68 @@
-# CONFIGURATION.md
+# Configuration
+
+Precedence: real process environment > `.env` > `config/env` > `config/control.json` / `config/settings.json`. No hostname, certificate path or SNI is hardcoded in source.
 
 ## Files
 
 | File | Purpose | Sensitivity |
 |---|---|---|
-| `config/env` | Cloudcode env vars: `SERVER_HOST`, `SERVER_PORT`, `PROTOCOL`, `MAX_USERS` | low |
-| `config/settings.json` | non-env settings (bind host, API, security, transport) | low |
-| `config/runtime.js` | merges `config/env`, real env vars and `settings.json` | low |
-| `config/secrets.env` | admin API token | **secret**, chmod 600, gitignored |
-| `config/sing-box.json` | generated server config with user UUIDs | sensitive, chmod 600, gitignored |
-| `database/tiktunnel.db` | accounts, subscription tokens, audit events | sensitive, gitignored |
-| `subscriptions/*.txt` | base64 VLESS URIs, filename is SHA-256 prefix of token | sensitive, chmod 600 |
+| `config/runtime.js` | merges all sources into the effective runtime config | low |
+| `config/control.json` | transport, TLS, WS, mux, DB and probe defaults | low |
+| `config/env` / `.env` | host, port, credentials and TLS overrides | `.env` is secret, chmod 600 |
+| `config/settings.json` | legacy bind/API settings | low |
+| `config/sing-box.json` | generated server config with active UUIDs | sensitive, gitignored |
+| `config/tls/` | production certificate/key when installed | **secret**, chmod 600 |
+| `database/control.db` | accounts, tokens, traffic, audit events | sensitive, gitignored |
 
-## `config/env` (Cloudcode mapping)
+## Public transport
 
-```sh
-SERVER_HOST=vn-hn.cldcode.host
-SERVER_PORT=23952
-PROTOCOL=vless
-MAX_USERS=3
-```
+`public_transport: auto` chooses:
 
-- `SERVER_HOST`: the address written into every VLESS subscription URI.
-- `SERVER_PORT`: public TCP port allocated by Cloudcode. The listener uses this same number as the internal port until Cloudcode documents a different mapping. Real environment variables override this file.
-- `MAX_USERS`: hard cap on active **friend** accounts (admin is not counted; revoked/expired friends do not count).
-- `PROTOCOL`: kept explicit for documentation/validation; the implemented inbound is VLESS.
+- `ws` when a valid TLS certificate is present (HTTPS and WSS on the single public port);
+- `tcp` otherwise (plain VLESS TCP and plain HTTP, clearly labelled unencrypted).
 
-## `config/settings.json`
+Force with `TIKTUNNEL_PUBLIC_TRANSPORT=ws|tcp` or the matching JSON key. `tls_enabled: auto` likewise follows certificate availability; explicit `1|0` overrides it. Invalid certificates stop startup rather than degrade to plaintext.
 
-```json
-{
-  "listen_host": "0.0.0.0",
-  "api_host": "127.0.0.1",
-  "api_port": 3000,
-  "security": "none",
-  "sni": "",
-  "transport": "tcp",
-  "flow": "",
-  "mode": "cloudcode-tcp-unverified"
-}
-```
+## Key environment variables
 
-- `listen_host`: `0.0.0.0` so the Cloudcode port mapper can reach the process.
-- `api_host`: keep `127.0.0.1` — the admin API must never be exposed publicly.
-- `security` / `sni` / `flow`: used only when building VLESS URIs and server TLS config. They do **not** enable TLS by themselves. `none` is currently retained because TLS on port 23952 could not be verified (see migration report).
+| Variable | Meaning |
+|---|---|
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | seeded admin (bcrypt hash only) |
+| `SERVER_HOST`, `SERVER_PORT` | public host and single public port |
+| `TIKTUNNEL_PUBLIC_TRANSPORT` | `auto`, `ws`, `tcp` |
+| `TIKTUNNEL_TLS_ENABLED` | `auto`, `1`, `0` |
+| `TIKTUNNEL_TLS_CERT`, `TIKTUNNEL_TLS_KEY` | PEM paths, relative to repo root allowed |
+| `TIKTUNNEL_TLS_HOSTNAME`, `TIKTUNNEL_TLS_HOSTNAMES` | SNI allow-list; must match certificate SAN |
+| `TIKTUNNEL_PUBLIC_HTTPS_HOST` | host written into WSS URIs |
+| `TIKTUNNEL_WS_PATH` | WebSocket path prefix (default `/vpn`) |
+| `TIKTUNNEL_WS_MAX_PAYLOAD` | max single frame, default 1 MiB |
+| `TIKTUNNEL_WS_MAX_CONNECTIONS`, `TIKTUNNEL_WS_MAX_CONNECTIONS_PER_USER` | connection caps |
+| `TIKTUNNEL_WS_IDLE_TIMEOUT_MS`, `TIKTUNNEL_WS_HEARTBEAT_MS` | liveness |
+| `TIKTUNNEL_WS_FLUSH_MS` | upper bound for traffic DB flush |
+| `TIKTUNNEL_MUX_MAX_CONNECTIONS`, `TIKTUNNEL_MUX_CLASSIFY_TIMEOUT_MS` | mux limits |
+| `TIKTUNNEL_DB_PATH` | SQLite file |
+| `TIKTUNNEL_PROBE_ENDPOINTS` | comma-separated `host:port` for real TCP probes |
+| `MAX_USERS` | active friend cap |
+| `TIKTUNNEL_NO_WATCHDOG` | `1` disables watchdog |
 
-After editing settings, run:
+See `TLS.md` and `WEBSOCKET.md` for validation details and connection semantics.
+
+## Port layout
+
+| Port | Bind | Use |
+|---|---|---|
+| `app_port` / `SERVER_PORT` (23952) | `0.0.0.0` | public TLS/HTTPS/WSS or plaintext VLESS/HTTP |
+| `app_internal_port` (23950) | `127.0.0.1` | Fastify internal health/admin |
+| `singbox_ws_port` (23954) | `127.0.0.1` | sing-box VLESS-over-WS |
+| `vless_tcp_port` (23955) | `127.0.0.1` | sing-box VLESS TCP |
+
+## Applying changes
 
 ```bash
-./scripts/apply-config.sh
-node subscriptions/render.js
+bin/sing-box check -c config/sing-box.json
+bash scripts/restart.sh
+bash scripts/status.sh
+bash scripts/health-check.sh
 ```
 
-## Upgrading to TLS (requires a domain you control)
-
-1. Obtain a valid certificate/key (ACME with a domain pointing to this server, or an existing valid pair). Store them in `config/certs/` with chmod 600. **Never use a self-signed cert or disable verification.**
-2. Add to the VLESS inbound in `server/render-config.js`:
-
-   ```json
-   "tls": {
-     "enabled": true,
-     "certificate_path": "config/certs/fullchain.pem",
-     "key_path": "config/certs/privkey.pem"
-   }
-   ```
-
-3. Set in `config/settings.json`:
-
-   ```json
-   "SERVER_HOST": "vpn.example.com",
-   "security": "tls",
-   "sni": "vpn.example.com",
-   "flow": "xtls-rprx-vision",
-   "mode": "production-tls"
-   ```
-
-4. Validate and apply:
-
-   ```bash
-   bin/sing-box check -c config/sing-box.json
-   ./scripts/apply-config.sh
-   node subscriptions/render.js
-   ```
-
-   `flow` must be omitted (empty) on the client side if TLS is used without XTLS Vision in a client that does not support it; Shadowrocket generally supports `xtls-rprx-vision` with TLS, but verify on the actual device.
-
-5. Verify inbound connectivity from an external network before declaring success.
-
-## REALITY (alternative, no certificate)
-
-REALITY still needs a **transparent TCP connection** to the server and a real SNI target. This environment's tunnel terminates TLS and demands browser auth, so REALITY cannot be tested here. If moving to a VPS with a public IP:
-
-- configure `tls.reality` in the inbound with `short_id`, `server_name` and a valid `certificate`/`key` pair generated by sing-box tooling;
-- set `security=reality`, `sni=<server_name>`, `flow=xtls-rprx-vision` in settings;
-- confirm the installed Shadowrocket version supports REALITY before rollout.
-
-## Account lifecycle
-
-- Create → unique UUID + unique subscription token generated with `crypto.randomUUID()` / 24 random bytes.
-- Disable → `PATCH {"enabled":false}` keeps the account but removes it from the server config.
-- Expiry → `expires_at` ISO timestamp; expired accounts are filtered out of config and subscriptions.
-- Revoke → `DELETE` sets `revoked_at`, removes it from config immediately.
-
-Every change re-renders `config/sing-box.json`, validates it with `sing-box check`, and restarts sing-box only.
-
-## DNS and routing
-
-`dns.servers` uses the `local` resolver (system resolver via systemd-resolved/DBus) — minimal memory, no remote DNS queries from the server. Routing uses `final: "direct"` with no rule sets, geoip or sniffing, which keeps CPU/RAM low. TUN is not used.
+`server/render-control-config.js` regenerates the sing-box server config from active, unexpired, non-exhausted users only. The TUN MTU is configurable via `TIKTUNNEL_TUN_MTU` and defaults to 1400.

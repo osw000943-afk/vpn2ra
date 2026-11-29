@@ -1,6 +1,31 @@
-# PERFORMANCE.md
+# Performance
 
-Measured values only; raw data in `reports/runtime/control-performance.json` and `reports/runtime/control-stability.json`.
+All numbers below are real, local loopback measurements. Raw data: `reports/runtime/network-benchmark.baseline.json` (before changes), `network-benchmark.tcp.json` (post-change TCP), `network-benchmark.tls.json` (post-change HTTPS), `tls-ws-benchmark.json` (WSS tunnel), and `control-performance.json` / `control-stability.json`.
+
+## Before vs after (same host, loopback)
+
+| Mode | API median | Download median | Host CPU | RAM used |
+|---|---|---|---|---|
+| Baseline TCP | 1.19 ms | 974.92 Mbps | 36.79% | 2,784,420 kB |
+| Post-change TCP | 0.95 ms | 1201.19 Mbps | 50.00% | 2,894,332 kB |
+| Post-change HTTPS | 1.26 ms | 714.32 Mbps | 20.40% | 2,848,000 kB |
+
+CPU/RAM are process-host snapshots taken by the API and vary with concurrent test load. No synthetic throughput is reported.
+
+## TLS / WSS (TEST certificate, 4 x 8 MiB)
+
+| Metric | Median |
+|---|---|
+| HTTPS API RTT | 0.92 ms |
+| TLS 1.3 handshake | 3.76 ms |
+| WSS upgrade | 9.48 ms |
+| VLESS-over-WSS download | 777.15 Mbps |
+| App CPU during transfer (API + mux + sing-box) | 47.39% |
+| RAM used | 2,858,548 kB |
+
+App CPU excludes the `curl` and Python test harness. TLS adds handshake cost but keeps the tunnel on one encrypted public port.
+
+## Earlier loopback proxy tests
 
 | Scenario | CPU | RAM | Throughput | Latency |
 |---|---|---|---|---|
@@ -9,16 +34,6 @@ Measured values only; raw data in `reports/runtime/control-performance.json` and
 | 2 WS VLESS clients, 16 MiB | 92.31% | +0.18 MB | 979.69 Mbit/s | 55–82 ms |
 | 126 s stability, 2 clients | avg 30.33% | stable | 24/24 transfers OK | — |
 
-These are **loopback** benchmarks on a 2-vCPU host. They prove the proxy pipeline and give an upper bound; they are not Internet speeds and not a substitute for external client tests.
+## Limits
 
-## Latency target
-
-The desired target is <100 ms, but it is not guaranteed and not claimed for the public path. Only TCP-connect probes from this host were measured; they do not represent latency from an iPhone/Viettel client to arbitrary websites. `GET /api/monitor/network` shows each endpoint and its measured result with an explicit caveat.
-
-## Tuning decisions
-
-- No TUN, Docker, rule sets, geoip/sniffing or multiplexing.
-- One public port for the app; sing-box on loopback only.
-- `local` DNS resolver; `warn`-level logs with 5 MiB rotation.
-- No artificial bandwidth cap (benchmarks show no need).
-- Quota worker interval 10 s; documented overshoot rather than a false "hard cap" claim.
+These are loopback upper bounds on a 2-vCPU host, not Internet speeds and not a substitute for an external client test. The desired `<100 ms` client latency target is not claimed: only server-side TCP probes to configured endpoints were measured. With TLS disabled, `public_transport=tcp` is explicitly unencrypted.

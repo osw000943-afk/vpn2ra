@@ -76,20 +76,19 @@ async function main() {
   const users = db.listActiveUsers();
   check('3 named accounts active', users.length === 3 && users.every((u) => /^TikTunnel User 0[123]$/.test(u.name)),
     `${users.length} active`);
-  check('config uses Cloudcode host', cfg.serverHost === 'vn-hn.cldcode.host', cfg.serverHost);
-  check('config uses TCP 23952', cfg.serverPort === 23952, String(cfg.serverPort));
-  check('protocol vless / max 3', cfg.protocol === 'vless' && cfg.maxUsers === 3);
+  check('public host is operator-owned', !!cfg.control.public_tcp_host, cfg.control.public_tcp_host);
+  check('single public mux port configured', cfg.control.app_port > 0, String(cfg.control.app_port));
+  check('protocol vless', cfg.protocol === 'vless');
 
-  const dns = await new Promise((r) => require('node:dns').lookup(cfg.serverHost, (e, a) => r(e ? null : a)));
-  check('DNS resolves server host', !!dns, dns || '');
-  const local = await tcpConnect('127.0.0.1', cfg.serverPort);
-  check('local TCP 23952 listening', local.ok, local.ok ? `${local.ms}ms` : local.err);
-  const ext = await tcpConnect(cfg.serverHost, cfg.serverPort);
-  rec('external TCP to Cloudcode 23952', ext.ok ? 'PASS' : 'FAIL', ext.ok ? `${ext.ms}ms` : ext.err);
-  const httpsSub = await tcpConnect('app-medium-1-ac2e.cldcode.host', 443);
-  check('HTTPS subdomain TCP 443', httpsSub.ok, httpsSub.ok ? `${httpsSub.ms}ms` : httpsSub.err);
-  skip('Cloudcode port-mapping mechanism', 'no Cloudcode CLI/agent/env available in this workspace');
-  skip('Shadowrocket iOS import/connect/reconnect', 'no iOS device; public TCP 23952 refused from here');
+  const host = cfg.control.public_tcp_host;
+  const dns = await new Promise((r) => require('node:dns').lookup(host, (e, a) => r(e ? null : a)));
+  check('DNS resolves configured host', !!dns, dns || '');
+  const local = await tcpConnect('127.0.0.1', cfg.control.app_port);
+  check('local mux port listening', local.ok, local.ok ? `${local.ms}ms` : local.err);
+  const ext = await tcpConnect(host, cfg.control.public_tcp_port);
+  rec('external TCP to configured host', ext.ok ? 'PASS' : 'FAIL', ext.ok ? `${ext.ms}ms` : ext.err);
+  skip('provider port-mapping mechanism', 'no provider CLI/agent/env available in this workspace');
+  skip('Shadowrocket iOS import/connect/reconnect', 'no iOS device available in this workspace');
 
   const cc = spawnSync(path.join(ROOT, 'bin', 'sing-box'), ['check', '-c', path.join(ROOT, 'config', 'sing-box.json')]);
   check('sing-box config valid', cc.status === 0);

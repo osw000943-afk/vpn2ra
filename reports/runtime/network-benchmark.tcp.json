@@ -1,0 +1,77 @@
+{
+  "measured_at": "2026-11-29T03:35:55.123Z",
+  "note": "Local loopback measurements to the TikTunnel endpoint. Not a substitute for iOS/Cloudcode client tests.",
+  "api_rtt_ms": {
+    "min": 0.76,
+    "median": 0.95,
+    "max": 2.04,
+    "samples": [
+      2.04,
+      1.67,
+      1.41,
+      1.86,
+      1.73,
+      1.71,
+      1.66,
+      1.14,
+      0.94,
+      0.95,
+      0.95,
+      1.23,
+      0.94,
+      0.9,
+      0.83,
+      0.91,
+      0.82,
+      0.89,
+      0.8,
+      0.76
+    ]
+  },
+  "download_mbps": {
+    "samples": [
+      947.91,
+      1201.19,
+      1267.54,
+      1010.14
+    ],
+    "median": 1201.19
+  },
+  "bytes_transferred": 4194304,
+  "tcp_probes": {
+    "1.1.1.1:443": {
+      "samples": [
+        2.11,
+        1.51,
+        1.91,
+        1.91,
+        1.99,
+        1.9,
+        2.08,
+        1.6
+      ],
+      "average_ms": 1.88,
+      "peak_ms": 2.11,
+      "packet_loss_pct": 0
+    },
+    "8.8.8.8:443": {
+      "samples": [
+        1.81,
+        2.12,
+        1.83,
+        1.92,
+        1.74,
+        1.43,
+        1.54,
+        1.85
+      ],
+      "average_ms": 1.78,
+      "peak_ms": 2.12,
+      "packet_loss_pct": 0
+    }
+  },
+  "host": {
+    "cpu_pct": 50,
+    "ram_used_kb": 2894332
+  }
+}

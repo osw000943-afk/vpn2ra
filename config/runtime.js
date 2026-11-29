@@ -1,10 +1,25 @@
 'use strict';
 
+/*
+ * Central runtime configuration.
+ *
+ * Precedence: real process environment > .env > config/env > config/settings.json.
+ * Every deployment-specific value (hostname, SNI, ports, TLS paths) can be
+ * overridden without editing source code. No domain is hardcoded here.
+ */
+
 const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const settings = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'settings.json'), 'utf8'));
+
+function readJson(file, fallback = {}) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
 
 function parseEnvFile(file) {
   const out = {};
@@ -16,25 +31,154 @@ function parseEnvFile(file) {
   return out;
 }
 
+const settings = readJson(path.join(ROOT, 'config', 'settings.json'));
 const legacyEnv = parseEnvFile(path.join(ROOT, 'config', 'env'));
 const dotEnv = parseEnvFile(path.join(ROOT, '.env'));
 const env = { ...legacyEnv, ...dotEnv, ...process.env };
 
+function num(v, fallback) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+function bool(v, fallback = false) {
+  if (v === undefined || v === null || v === '') return fallback;
+  if (typeof v === 'boolean') return v;
+  return /^(1|true|yes|on)$/i.test(String(v));
+}
+function str(v, fallback = '') {
+  return v === undefined || v === null ? fallback : String(v);
+}
+function abs(p) {
+  if (!p) return '';
+  return path.isAbsolute(p) ? p : path.join(ROOT, p);
+}
+function list(v, fallback = []) {
+  if (Array.isArray(v)) return v.map(String).filter(Boolean);
+  if (typeof v === 'string' && v.trim()) return v.split(',').map((s) => s.trim()).filter(Boolean);
+  return fallback;
+}
+
+const fileControl = readJson(path.join(ROOT, 'config', 'control.json'));
+
+const tlsCert = abs(env.TIKTUNNEL_TLS_CERT || env.TLS_CERT || fileControl.tls_cert || 'config/tls/fullchain.pem');
+const tlsKey = abs(env.TIKTUNNEL_TLS_KEY || env.TLS_KEY || fileControl.tls_key || 'config/tls/privkey.pem');
+const certExists = !!(tlsCert && fs.existsSync(tlsCert) && tlsKey && fs.existsSync(tlsKey));
+
+const tlsEnabledRaw = env.TIKTUNNEL_TLS_ENABLED || env.TLS_ENABLED || fileControl.tls_enabled;
+const tlsEnabled = String(tlsEnabledRaw).toLowerCase() === 'auto' || tlsEnabledRaw === undefined
+  ? certExists
+  : bool(tlsEnabledRaw, false);
+
+const publicTransportRaw = str(env.TIKTUNNEL_PUBLIC_TRANSPORT || fileControl.public_transport, 'auto').toLowerCase();
+const publicTransport = publicTransportRaw === 'auto'
+  ? (tlsEnabled ? 'ws' : 'tcp')
+  : (publicTransportRaw === 'ws' ? 'ws' : 'tcp');
+
+const tlsHostname = str(
+  env.TIKTUNNEL_TLS_HOSTNAME || env.SERVER_HOSTNAME || env.SNI || fileControl.tls_hostname || fileControl.public_https_host,
+  ''
+);
+const publicHttpsHost = str(
+  env.TIKTUNNEL_PUBLIC_HTTPS_HOST || env.SERVER_HOSTNAME || fileControl.public_https_host || tlsHostname,
+  ''
+);
+const publicTcpHost = str(
+  env.SERVER_HOST || env.TIKTUNNEL_PUBLIC_TCP_HOST || fileControl.public_tcp_host || publicHttpsHost,
+  ''
+);
+
+const control = {
+  ...fileControl,
+  app_host: str(env.TIKTUNNEL_APP_HOST || fileControl.app_host, '127.0.0.1'),
+  app_port: num(env.TIKTUNNEL_APP_PORT || fileControl.app_port, 23952),
+  app_internal_port: num(env.TIKTUNNEL_INTERNAL_PORT || fileControl.app_internal_port, 23950),
+  port_mux: bool(env.TIKTUNNEL_PORT_MUX, fileControl.port_mux !== false),
+  singbox_ws_host: str(env.TIKTUNNEL_SINGBOX_WS_HOST || fileControl.singbox_ws_host, '127.0.0.1'),
+  singbox_ws_port: num(env.TIKTUNNEL_SINGBOX_WS_PORT || fileControl.singbox_ws_port, 23954),
+  vless_tcp_port: num(env.TIKTUNNEL_VLESS_TCP_PORT || fileControl.vless_tcp_port, 23955),
+  vpn_mode: str(env.TIKTUNNEL_VPN_MODE || fileControl.vpn_mode, 'ws'),
+  public_transport: publicTransport,
+  public_transport_setting: publicTransportRaw,
+  tls_enabled: tlsEnabled,
+  tls_cert: tlsCert,
+  tls_key: tlsKey,
+  tls_hostname: tlsHostname,
+  tls_hostnames: list(env.TIKTUNNEL_TLS_HOSTNAMES || fileControl.tls_hostnames, tlsHostname ? [tlsHostname] : []),
+  tls_min_version: str(env.TIKTUNNEL_TLS_MIN_VERSION || fileControl.tls_min_version, 'TLSv1.2'),
+  tls_max_version: str(env.TIKTUNNEL_TLS_MAX_VERSION || fileControl.tls_max_version, 'TLSv1.3'),
+  tls_require_sni: bool(env.TIKTUNNEL_TLS_REQUIRE_SNI, fileControl.tls_require_sni !== false),
+  tls_allow_no_sni: bool(env.TIKTUNNEL_TLS_ALLOW_NO_SNI, fileControl.tls_allow_no_sni === true),
+  tls_redirect_http: bool(env.TIKTUNNEL_TLS_REDIRECT_HTTP, fileControl.tls_redirect_http === true),
+  public_https_host: publicHttpsHost,
+  public_https_port: num(env.TIKTUNNEL_PUBLIC_HTTPS_PORT || fileControl.public_https_port, 0),
+  public_tcp_host: publicTcpHost,
+  public_tcp_port: num(env.TIKTUNNEL_PUBLIC_TCP_PORT || env.SERVER_PORT || fileControl.public_tcp_port, 0),
+  ws_path: str(env.TIKTUNNEL_WS_PATH || fileControl.ws_path, '/vpn'),
+  ws_max_payload: num(env.TIKTUNNEL_WS_MAX_PAYLOAD || fileControl.ws_max_payload, 1024 * 1024),
+  ws_max_connections: num(env.TIKTUNNEL_WS_MAX_CONNECTIONS || fileControl.ws_max_connections, 2000),
+  ws_max_connections_per_user: num(env.TIKTUNNEL_WS_MAX_CONNECTIONS_PER_USER || fileControl.ws_max_connections_per_user, 8),
+  ws_idle_timeout_ms: num(env.TIKTUNNEL_WS_IDLE_TIMEOUT_MS || fileControl.ws_idle_timeout_ms, 120000),
+  ws_handshake_timeout_ms: num(env.TIKTUNNEL_WS_HANDSHAKE_TIMEOUT_MS || fileControl.ws_handshake_timeout_ms, 10000),
+  ws_queue_limit: num(env.TIKTUNNEL_WS_QUEUE_LIMIT || fileControl.ws_queue_limit, 64),
+  ws_queue_bytes: num(env.TIKTUNNEL_WS_QUEUE_BYTES || fileControl.ws_queue_bytes, 1024 * 1024),
+  ws_heartbeat_ms: num(env.TIKTUNNEL_WS_HEARTBEAT_MS || fileControl.ws_heartbeat_ms, 30000),
+  ws_flush_ms: num(env.TIKTUNNEL_WS_FLUSH_MS || fileControl.ws_flush_ms, 2000),
+  mux_max_connections: num(env.TIKTUNNEL_MUX_MAX_CONNECTIONS || fileControl.mux_max_connections, 4000),
+  mux_classify_timeout_ms: num(env.TIKTUNNEL_MUX_CLASSIFY_TIMEOUT_MS || fileControl.mux_classify_timeout_ms, 5000),
+  mux_idle_timeout_ms: num(env.TIKTUNNEL_MUX_IDLE_TIMEOUT_MS || fileControl.mux_idle_timeout_ms, 0),
+  mux_socket_high_water_mark: num(env.TIKTUNNEL_MUX_SOCKET_HWM || fileControl.mux_socket_high_water_mark, 64 * 1024),
+  cookie_secure: String(env.TIKTUNNEL_COOKIE_SECURE || fileControl.cookie_secure || 'auto').toLowerCase() === 'auto'
+    ? tlsEnabled
+    : bool(env.TIKTUNNEL_COOKIE_SECURE ?? fileControl.cookie_secure, false),
+  web_enabled: env.TIKTUNNEL_DISABLE_WEB === '1' ? false : fileControl.web_enabled !== false,
+  quota_check_ms: num(env.TIKTUNNEL_QUOTA_CHECK_MS || fileControl.quota_check_ms, 10000),
+  probe_endpoints: list(env.TIKTUNNEL_PROBE_ENDPOINTS || fileControl.probe_endpoints, ['1.1.1.1:443', '8.8.8.8:443']),
+  tiktok_probe_host: str(env.TIKTUNNEL_PROBE_HOST || fileControl.tiktok_probe_host, 'tiktokv.com'),
+  tun_mtu: num(env.TIKTUNNEL_TUN_MTU || fileControl.tun_mtu, 1400),
+  singbox_version: str(env.SINGBOX_VERSION || fileControl.singbox_version, '1.14.5'),
+  log_level: str(env.TIKTUNNEL_SINGBOX_LOG_LEVEL || fileControl.log_level, 'warn'),
+  db_path: abs(env.TIKTUNNEL_DB_PATH || fileControl.db_path || 'database/control.db')
+};
+
+// Public port defaults: the mux port is the single public entry point.
+if (!control.public_https_port) control.public_https_port = control.app_port;
+if (!control.public_tcp_port) control.public_tcp_port = control.app_port;
+
+if (control.public_transport === 'ws') {
+  if (!control.public_https_host) control.public_https_host = control.tls_hostname || 'localhost';
+  if (!control.tls_hostname) control.tls_hostname = control.public_https_host;
+}
+if (!control.public_tcp_host) control.public_tcp_host = control.public_https_host || 'localhost';
+
 module.exports = {
   ROOT,
   settings,
-  serverHost: env.SERVER_HOST || settings.public_host || '127.0.0.1',
-  serverPort: Number(env.SERVER_PORT || settings.listen_port || 8443),
+  env,
+  control,
+  tls: {
+    enabled: control.tls_enabled,
+    cert: control.tls_cert,
+    key: control.tls_key,
+    hostname: control.tls_hostname,
+    hostnames: control.tls_hostnames,
+    minVersion: control.tls_min_version,
+    maxVersion: control.tls_max_version,
+    requireSni: control.tls_require_sni,
+    allowNoSni: control.tls_allow_no_sni
+  },
+  serverHost: control.public_tcp_host,
+  serverPort: control.public_tcp_port,
   protocol: env.PROTOCOL || 'vless',
-  maxUsers: Number(env.MAX_USERS || settings.max_users || 3),
+  maxUsers: num(env.MAX_USERS || settings.max_users, 3),
   adminUsername: env.ADMIN_USERNAME || '',
   adminPassword: env.ADMIN_PASSWORD || '',
   listenHost: settings.listen_host || '0.0.0.0',
   apiHost: settings.api_host || '127.0.0.1',
-  apiPort: Number(settings.api_port || 3000),
+  apiPort: num(settings.api_port, 3000),
   security: settings.security || 'none',
   sni: settings.sni || '',
   transport: settings.transport || 'tcp',
   flow: settings.flow || '',
-  mode: settings.mode || 'lab-local-only'
+  mode: settings.mode || 'lab-local-only',
+  dbPath: control.db_path
 };

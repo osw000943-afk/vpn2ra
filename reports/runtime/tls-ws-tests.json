@@ -1,0 +1,135 @@
+{
+  "generated_at": "2026-11-29T03:41:05.753Z",
+  "transport": "ws",
+  "tls": true,
+  "sni": "localhost",
+  "passed": 25,
+  "failed": 0,
+  "results": [
+    {
+      "name": "test CA present",
+      "status": "PASS",
+      "detail": "/workspaces/vpn2ra/tests/runtime/tls/ca.pem"
+    },
+    {
+      "name": "public transport is ws",
+      "status": "PASS",
+      "detail": "ws"
+    },
+    {
+      "name": "TLS enabled in runtime",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "TLS hostname configured",
+      "status": "PASS",
+      "detail": "localhost"
+    },
+    {
+      "name": "TLS handshake with strict CA verification",
+      "status": "PASS",
+      "detail": "TLSv1.3 CN=localhost"
+    },
+    {
+      "name": "TLS 1.3 negotiated",
+      "status": "PASS",
+      "detail": "TLSv1.3"
+    },
+    {
+      "name": "unknown SNI is rejected",
+      "status": "PASS",
+      "detail": "ECONNRESET"
+    },
+    {
+      "name": "HTTPS /health",
+      "status": "PASS",
+      "detail": "http=200"
+    },
+    {
+      "name": "HTTPS /api/transport reports TLS/WSS",
+      "status": "PASS",
+      "detail": "http=200 transport=ws tls=true path=/vpn"
+    },
+    {
+      "name": "active VPN user exists",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "subscription token exists",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "WSS upgrade returns 101",
+      "status": "PASS",
+      "detail": "101 Switching Protocols"
+    },
+    {
+      "name": "admin login over HTTPS",
+      "status": "PASS",
+      "detail": "http=200"
+    },
+    {
+      "name": "admin TLS status endpoint",
+      "status": "PASS",
+      "detail": "http=200 days_left=29"
+    },
+    {
+      "name": "admin connections endpoint",
+      "status": "PASS",
+      "detail": "http=200"
+    },
+    {
+      "name": "oversized WebSocket frame rejected",
+      "status": "PASS",
+      "detail": "code=1009 reason="
+    },
+    {
+      "name": "sing-box WSS client started",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "VLESS-over-WSS download 8 MiB",
+      "status": "PASS",
+      "detail": "200 8388608 101ms"
+    },
+    {
+      "name": "UDP through VLESS-over-WSS",
+      "status": "PASS",
+      "detail": "71 bytes"
+    },
+    {
+      "name": "traffic accounting recorded WSS transfer",
+      "status": "PASS",
+      "detail": "8388879 bytes"
+    },
+    {
+      "name": "WSS client reconnect",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "download after reconnect",
+      "status": "PASS",
+      "detail": "200 8388608 85ms"
+    },
+    {
+      "name": "SQLite integrity after TLS/WSS traffic",
+      "status": "PASS",
+      "detail": "{\"ok\":true,\"quick\":{\"quick_check\":\"ok\"},\"foreign_key_errors\":[]}"
+    },
+    {
+      "name": "expired certificate detection",
+      "status": "PASS",
+      "detail": "days_left=-2"
+    },
+    {
+      "name": "not-yet-valid certificate detection",
+      "status": "PASS",
+      "detail": ""
+    }
+  ]
+}

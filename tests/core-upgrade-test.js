@@ -10,8 +10,8 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { spawnSync } = require('node:child_process');
 const cdb = require('../control/db');
-const cfg = require('../config/control.json');
 const envcfg = require('../config/runtime');
+const cfg = envcfg.control;
 const { ROOT } = cdb;
 
 const BASE = `http://127.0.0.1:${cfg.app_port}`;
@@ -56,7 +56,7 @@ async function main() {
     profile.dns?.final === 'remote-dns' && profile.dns.servers.find((s) => s.tag === 'remote-dns')?.detour === 'proxy');
   check('full-tunnel outbound matches the account UUID and public endpoint',
     profile.outbounds?.[0]?.uuid === cdb.getVpnClient(user.id).uuid &&
-    String(profile.outbounds[0].server) === String(cfg.public_tcp_host));
+    String(profile.outbounds[0].server) === String(cfg.public_transport === 'ws' ? cfg.public_https_host : cfg.public_tcp_host));
 
   const tmp = path.join(os.tmpdir(), `tiktunnel-profile-${process.pid}.json`);
   fs.writeFileSync(tmp, JSON.stringify(profile), { mode: 0o600 });

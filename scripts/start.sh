@@ -5,6 +5,32 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 cd "$ROOT"
 rotate_logs
+umask 077
+chmod 600 "$ROOT"/database/*.db "$ROOT"/database/*.db-* 2>/dev/null || true
+chmod 600 "$ROOT"/config/sing-box.json "$ROOT"/config/secrets.env 2>/dev/null || true
+chmod 700 "$ROOT"/config/tls 2>/dev/null || true
+chmod 600 "$ROOT"/config/tls/* 2>/dev/null || true
+
+check_tls() {
+  node - <<'NODE'
+const runtime = require('./config/runtime');
+const { loadTlsManager } = require('./control/tls');
+if (!runtime.control.tls_enabled) {
+  process.stdout.write('TLS disabled (no certificate configured); public transport=' + runtime.control.public_transport + '\n');
+  process.exit(0);
+}
+try {
+  const m = loadTlsManager(runtime.control);
+  const s = m.status();
+  process.stdout.write(`TLS enabled host=${runtime.control.tls_hostname || runtime.control.tls_hostnames.join(',')} valid_to=${s.valid_to} days_left=${s.days_left}\n`);
+  m.close();
+  process.exit(0);
+} catch (e) {
+  process.stderr.write('TLS configuration invalid: ' + e.message + '\n');
+  process.exit(1);
+}
+NODE
+}
 
 ensure_singbox() {
   if [ -x "$ROOT/bin/sing-box" ] && "$ROOT/bin/sing-box" version >/dev/null 2>&1; then
@@ -31,7 +57,7 @@ start_singbox() {
   setsid nohup "$ROOT/bin/sing-box" run -c "$ROOT/config/sing-box.json" \
     >> "$ROOT/logs/sing-box-stdout.log" 2>&1 < /dev/null &
   echo $! > "$SB_PID"
-  wait_port "$(node -p "require('$ROOT/config/control.json').singbox_ws_port")" || {
+  wait_port "$(node -p "require('$ROOT/config/runtime').control.singbox_ws_port")" || {
     echo "sing-box failed to bind port"; return 1
   }
   echo "sing-box started (pid $(cat "$SB_PID"))"
@@ -46,7 +72,7 @@ start_api() {
   setsid nohup node "$ROOT/control/server.js" >> "$ROOT/logs/api.log" 2>&1 < /dev/null &
   echo $! > "$API_PID"
   local port
-  port="$(node -p "require('$ROOT/config/control.json').app_internal_port || 23950")"
+  port="$(node -p "require('$ROOT/config/runtime').control.app_internal_port")"
   for _ in $(seq 1 40); do
     if curl -fsS -m 1 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
       echo "api started (pid $(cat "$API_PID"))"
@@ -66,7 +92,7 @@ start_mux() {
   setsid nohup node "$ROOT/control/port-mux.js" >> "$ROOT/logs/port-mux.log" 2>&1 < /dev/null &
   echo $! > "$MUX_PID"
   local port
-  port="$(node -p "require('$ROOT/config/control.json').app_port")"
+  port="$(node -p "require('$ROOT/config/runtime').control.app_port")"
   for _ in $(seq 1 40); do
     if curl -fsS -m 1 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
       echo "port-mux started (pid $(cat "$MUX_PID")) on public $port"
@@ -90,6 +116,7 @@ start_watchdog() {
   log_line "watchdog started"
 }
 
+check_tls
 ensure_singbox
 start_singbox
 start_api

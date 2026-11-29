@@ -1,15 +1,42 @@
 #!/usr/bin/env bash
 # Background watchdog: checks every 20s. Requires 2 consecutive failures before
-# acting, and never acts during an expected config change (apply lock).
+# acting, never acts during an expected config change (apply lock), and applies
+# a restart budget with exponential backoff to avoid restart loops.
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-PORT="$(node -p "require('$ROOT/config/control.json').singbox_ws_port")"
-APORT="$(node -p "require('$ROOT/config/control.json').app_internal_port || 23950")"
-MPORT="$(node -p "require('$ROOT/config/control.json').app_port")"
+PORT="$(node -p "require('$ROOT/config/runtime').control.singbox_ws_port")"
+APORT="$(node -p "require('$ROOT/config/runtime').control.app_internal_port")"
+MPORT="$(node -p "require('$ROOT/config/runtime').control.app_port")"
+MAX_RESTARTS="${TIKTUNNEL_MAX_RESTARTS_PER_HOUR:-6}"
+RESTART_WINDOW=3600
+MAX_RSS_KB="${TIKTUNNEL_MAX_RSS_KB:-524288}"
 SB_FAIL=0
 API_FAIL=0
 MUX_FAIL=0
+TICK=0
+
+recent_restarts() {
+  local f="$ROOT/logs/watchdog-$1.restarts"
+  [ -f "$f" ] || { echo 0; return; }
+  local now; now="$(date +%s)"
+  awk -v now="$now" -v win="$RESTART_WINDOW" '$1 > now-win {n++} END {print n+0}' "$f"
+}
+record_restart() {
+  local f="$ROOT/logs/watchdog-$1.restarts"
+  date +%s >> "$f"
+  tail -n 50 "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+}
+can_restart() {
+  local n; n="$(recent_restarts "$1")"
+  [ "$n" -lt "$MAX_RESTARTS" ]
+}
+backoff() {
+  local n; n="$(recent_restarts "$1")"
+  local secs=$((20 * (1 << (n < 5 ? n : 4))))
+  [ "$secs" -gt 300 ] && secs=300
+  sleep "$secs"
+}
 
 restart_singbox_only() {
   local p
@@ -28,10 +55,32 @@ restart_singbox_only() {
   wait_port "$PORT" 40
 }
 
+check_cert() {
+  node -e "const r=require('$ROOT/config/runtime'); if(!r.control.tls_enabled) process.exit(0); const {loadTlsManager}=require('$ROOT/control/tls'); const m=loadTlsManager(r.control); const s=m.status(); m.close(); if(s.days_left!==null && s.days_left<7){console.error('CERT_EXPIRES_SOON '+s.days_left);process.exit(2)}" 2>>"$ROOT/logs/watchdog.log"
+}
+
+check_memory() {
+  local pid rss
+  pid="$(read_pid "$API_PID" || true)"
+  [ -n "$pid" ] || return 0
+  rss="$(awk '/VmRSS/{print $2}' "/proc/$pid/status" 2>/dev/null || echo 0)"
+  [ -n "$rss" ] || rss=0
+  if [ "$rss" -gt "$MAX_RSS_KB" ]; then
+    printf '[%s] watchdog: api RSS %s kB exceeds %s kB\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$rss" "$MAX_RSS_KB" >> "$ROOT/logs/watchdog.log"
+    if [ "${TIKTUNNEL_RESTART_ON_MEMORY:-0}" = "1" ] && can_restart memory; then
+      record_restart memory
+      kill "$pid" 2>/dev/null || true
+    fi
+  fi
+}
+
 while true; do
   sleep 20
+  TICK=$((TICK + 1))
   rotate_logs
   [ -f "$APPLY_LOCK" ] && { SB_FAIL=0; API_FAIL=0; MUX_FAIL=0; continue; }
+  [ $((TICK % 15)) -eq 0 ] && check_cert
+  [ $((TICK % 3)) -eq 0 ] && check_memory
 
   if [ -z "$(sb_pids)" ] || ! port_listening "$PORT"; then
     SB_FAIL=$((SB_FAIL + 1))
@@ -52,25 +101,43 @@ while true; do
   fi
 
   if [ "$SB_FAIL" -ge 2 ]; then
-    printf '[%s] watchdog: sing-box down (%s checks), restarting\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SB_FAIL" >> "$ROOT/logs/watchdog.log"
-    if restart_singbox_only; then
-      printf '[%s] watchdog: sing-box recovered\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
+    printf '[%s] watchdog: sing-box down (%s checks)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SB_FAIL" >> "$ROOT/logs/watchdog.log"
+    if can_restart singbox; then
+      record_restart singbox
+      backoff singbox
+      if restart_singbox_only; then
+        printf '[%s] watchdog: sing-box recovered\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
+      fi
+    else
+      printf '[%s] watchdog: restart budget exhausted for sing-box; manual action required\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
     fi
     SB_FAIL=0
   fi
 
   if [ "$API_FAIL" -ge 2 ]; then
-    printf '[%s] watchdog: api down (%s checks), restarting\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$API_FAIL" >> "$ROOT/logs/watchdog.log"
-    setsid nohup node "$ROOT/control/server.js" >> "$ROOT/logs/api.log" 2>&1 < /dev/null &
-    echo $! > "$API_PID"
+    printf '[%s] watchdog: api down (%s checks)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$API_FAIL" >> "$ROOT/logs/watchdog.log"
+    if can_restart api; then
+      record_restart api
+      backoff api
+      setsid nohup node "$ROOT/control/server.js" >> "$ROOT/logs/api.log" 2>&1 < /dev/null &
+      echo $! > "$API_PID"
+    else
+      printf '[%s] watchdog: restart budget exhausted for api; manual action required\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
+    fi
     API_FAIL=0
   fi
 
   if [ "$MUX_FAIL" -ge 2 ]; then
-    printf '[%s] watchdog: port-mux down, restarting\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
-    for x in $(mux_pids); do kill "$x" 2>/dev/null || true; done
-    setsid nohup node "$ROOT/control/port-mux.js" >> "$ROOT/logs/port-mux.log" 2>&1 < /dev/null &
-    echo $! > "$MUX_PID"
+    printf '[%s] watchdog: port-mux down\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
+    if can_restart mux; then
+      record_restart mux
+      backoff mux
+      for x in $(mux_pids); do kill "$x" 2>/dev/null || true; done
+      setsid nohup node "$ROOT/control/port-mux.js" >> "$ROOT/logs/port-mux.log" 2>&1 < /dev/null &
+      echo $! > "$MUX_PID"
+    else
+      printf '[%s] watchdog: restart budget exhausted for mux; manual action required\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
+    fi
     MUX_FAIL=0
   fi
 done

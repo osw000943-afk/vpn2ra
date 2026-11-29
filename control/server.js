@@ -14,21 +14,19 @@ const cdb = require('./db');
 const envcfg = require('../config/runtime');
 const { runDiagnostics } = require('./diagnostics');
 const research = require('./research');
+const { certificateInfo } = require('./tls');
 const { ROOT } = cdb;
-const control = (() => {
-  const c = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'control.json'), 'utf8'));
-  return {
-    ...c,
-    appHost: '127.0.0.1',
-    appPort: Number(c.app_port || 23952),
-    internalPort: Number(c.app_internal_port || 23950),
-    publicTcpHost: envcfg.serverHost || c.public_tcp_host,
-    publicTcpPort: Number(envcfg.serverPort || c.public_tcp_port || 23952),
-    publicTransport: c.public_transport || 'ws',
-    cookieSecure: c.cookie_secure === true,
-    webEnabled: process.env.TIKTUNNEL_DISABLE_WEB !== '1' && c.web_enabled !== false
-  };
-})();
+const control = {
+  ...envcfg.control,
+  appHost: '127.0.0.1',
+  appPort: Number(envcfg.control.app_port || 23952),
+  internalPort: Number(envcfg.control.app_internal_port || 23950),
+  publicTcpHost: envcfg.control.public_tcp_host,
+  publicTcpPort: Number(envcfg.control.public_tcp_port || 23952),
+  publicTransport: envcfg.control.public_transport,
+  cookieSecure: envcfg.control.cookie_secure === true,
+  webEnabled: envcfg.control.web_enabled !== false
+};
 
 const RESEARCH_TARGETS = [
   { id: 'tiktok', label: 'TikTok CDN (tiktokv.com)', host: 'tiktokv.com' },
@@ -57,7 +55,8 @@ const lastTrafficSeen = new Map();
 const speedPrev = new Map();
 const deviceLastTraffic = new Map();
 const loginFailures = new Map();
-const TUN_MTU = 9000;
+const TUN_MTU = Number(envcfg.control.tun_mtu || 1400);
+const DUMMY_BCRYPT = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 12);
 
 function cookieMap(req) {
   const out = {};
@@ -115,7 +114,12 @@ function guard(req, reply, role) {
 }
 function csrfOk(req, auth) {
   if (auth.session.bearer) return true;
-  return req.headers['x-csrf-token'] === auth.session.csrf;
+  const a = Buffer.from(String(req.headers['x-csrf-token'] || ''));
+  const b = Buffer.from(String(auth.session.csrf || ''));
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
+}
+function isUuid(v) {
+  return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 }
 function setSessionCookie(reply, s) {
   const parts = [
@@ -149,7 +153,7 @@ function rateLimited(req, key, limit, windowMs) {
   return b.n > limit;
 }
 function validPassword(p) {
-  return typeof p === 'string' && p.length >= 8;
+  return typeof p === 'string' && p.length >= 8 && p.length <= 200;
 }
 function validUsername(u) {
   return typeof u === 'string' && /^[A-Za-z0-9_.-]{2,32}$/.test(u.trim());
@@ -195,24 +199,55 @@ function sendConfigFile(reply, u, deviceId = null) {
   return reply.send(uri + '\n');
 }
 
+function publicEndpoint() {
+  if (control.publicTransport === 'ws') {
+    const host = control.public_https_host || control.tls_hostname || 'localhost';
+    const port = Number(control.public_https_port || control.app_port || 443);
+    return {
+      transport: 'ws', host, port,
+      tls: control.tls_enabled === true,
+      sni: control.tls_hostname || host,
+      path: control.ws_path || '/vpn'
+    };
+  }
+  return {
+    transport: 'tcp',
+    host: control.publicTcpHost || control.public_https_host || 'localhost',
+    port: Number(control.publicTcpPort || control.app_port || 443),
+    tls: false,
+    sni: ''
+  };
+}
+function publicEndpointString() {
+  const ep = publicEndpoint();
+  return `${ep.transport === 'ws' && ep.tls ? 'wss' : ep.transport}://${ep.host}:${ep.port}`;
+}
+function publicOrigin() {
+  const ep = publicEndpoint();
+  const scheme = ep.transport === 'ws' && ep.tls ? 'https' : 'http';
+  const defaultPort = scheme === 'https' ? 443 : 80;
+  return `${scheme}://${ep.host}${ep.port && ep.port !== defaultPort ? `:${ep.port}` : ''}`;
+}
+
 function vlessUri(u, deviceId = null) {
   const v = cdb.getVpnClient(u.id);
   const s = cdb.getSubscription(u.id);
   if (!v || !s) return null;
   const name = encodeURIComponent(u.display_name);
-  if (control.publicTransport === 'tcp' || control.vpn_mode === 'tcp') {
-    return `vless://${v.uuid}@${control.publicTcpHost}:${control.publicTcpPort}?encryption=none&type=tcp&security=none#${name}`;
+  const ep = publicEndpoint();
+  if (ep.transport === 'tcp') {
+    return `vless://${v.uuid}@${ep.host}:${ep.port}?encryption=none&type=tcp&security=none#${name}`;
   }
   const pathValue = s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : '');
   const q = [
     'encryption=none',
     'type=ws',
-    `path=${pathValue}`,
-    `host=${control.public_https_host}`,
-    'security=tls',
-    `sni=${control.public_https_host}`
-  ].join('&');
-  return `vless://${v.uuid}@${control.public_https_host}:443?${q}#${name}`;
+    `path=${encodeURIComponent(pathValue)}`,
+    `host=${ep.host}`
+  ];
+  if (ep.tls) q.push('security=tls', `sni=${ep.sni}`);
+  else q.push('security=none');
+  return `vless://${v.uuid}@${ep.host}:${ep.port}?${q.join('&')}#${name}`;
 }
 
 
@@ -258,23 +293,24 @@ function buildFullTunnelProfile(u, deviceId = null) {
   const v = cdb.getVpnClient(u.id);
   const s = cdb.getSubscription(u.id);
   if (!v || !s) return null;
-  const tcp = control.publicTransport === 'tcp' || control.vpn_mode === 'tcp';
+  const ep = publicEndpoint();
+  const tcp = ep.transport === 'tcp';
   const outbound = tcp
     ? {
         type: 'vless', tag: 'proxy',
-        server: control.publicTcpHost, server_port: control.publicTcpPort,
+        server: ep.host, server_port: ep.port,
         uuid: v.uuid, flow: '', packet_encoding: 'xudp'
       }
     : {
         type: 'vless', tag: 'proxy',
-        server: control.public_https_host, server_port: 443,
+        server: ep.host, server_port: ep.port,
         uuid: v.uuid, flow: '', packet_encoding: 'xudp',
         transport: {
           type: 'ws',
           path: s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
-          headers: { Host: control.public_https_host }
+          headers: { Host: ep.host }
         },
-        tls: { enabled: true, server_name: control.public_https_host }
+        ...(ep.tls ? { tls: { enabled: true, server_name: ep.sni } } : {})
       };
   const config = {
     log: { level: 'warn', timestamp: true },
@@ -284,7 +320,7 @@ function buildFullTunnelProfile(u, deviceId = null) {
         { type: 'local', tag: 'local-dns' }
       ],
       rules: [
-        { domain: [control.publicTcpHost, control.public_https_host].filter(Boolean), server: 'local-dns' }
+        { domain: [publicEndpoint().host, publicEndpoint().sni].filter(Boolean), server: 'local-dns' }
       ],
       final: 'remote-dns'
     },
@@ -341,6 +377,7 @@ app.addHook('onRequest', async (req, reply) => {
   reply.header('Referrer-Policy', 'no-referrer');
   reply.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   reply.header('X-Permitted-Cross-Domain-Policies', 'none');
+  if (control.tls_enabled === true) reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
   if (req.url.startsWith('/api/') && rateLimited(req, 'api', 180, 60000)) {
     reply.code(429).send({ ok: false, error: 'rate_limited' });
@@ -409,18 +446,26 @@ app.get('/plan-check.js', readStatic('plan-check.js', 'application/javascript; c
 app.get('/health', async () => ({
   ok: true,
   service: 'tiktunnel-control',
-  api_version: 1,
+  api_version: 2,
   mode: control.publicTransport,
+  transport: publicEndpoint().transport,
+  tls: control.tls_enabled === true,
+  ws_enabled: !!control.ws_path,
   web_enabled: control.webEnabled,
+  db_ok: (() => { try { return String(cdb.db.prepare('PRAGMA quick_check').get()?.quick_check || '').toLowerCase() === 'ok'; } catch { return false; } })(),
+  sing_box: processAlive(readPid('sing-box.pid')),
   uptime_s: Math.floor((Date.now() - startedAt) / 1000)
 }));
 
 app.get('/api', async () => ({
   ok: true,
   service: 'tiktunnel-control',
-  api_version: 1,
+  api_version: 2,
   auth: ['bearer', 'cookie'],
-  transport: control.publicTransport,
+  transport: publicEndpoint().transport,
+  tls: control.tls_enabled === true,
+  ws_path: control.ws_path,
+  public_endpoint: publicEndpointString(),
   web_enabled: control.webEnabled,
   endpoints: {
     login: 'POST /api/tikfl/login',
@@ -461,7 +506,9 @@ async function handleLogin(req, reply, { withTokens }) {
     const f = cdb.getUserByUsername(username);
     if (f && f.password_hash && f.enabled === 1 && !f.revoked_at) { user = f; role = 'friend'; }
   }
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+  const hash = user?.password_hash || DUMMY_BCRYPT;
+  const passwordOk = await bcrypt.compare(password, hash);
+  if (!user || !passwordOk) {
     const n = (failures && failures.until <= now ? 0 : (failures?.n || 0)) + 1;
     loginFailures.set(key, { n, until: n >= 5 ? now + 15 * 60e3 : now + 60e3 });
     cdb.audit('anonymous', 'login_failed', username);
@@ -576,7 +623,7 @@ app.get('/api/admin/overview', async (req, reply) => {
   return reply.send({
     ok: true,
     mode: control.publicTransport,
-    public_endpoint: `${control.publicTcpHost}:${control.publicTcpPort}`,
+    public_endpoint: publicEndpointString(),
     server: { sing_box: processAlive(readPid('sing-box.pid')), api: true, ...st },
     accounts: { friends: cdb.friendCount(), max_friends: envcfg.maxUsers, admin: cdb.adminExists() },
     vpn_users: cdb.activeVpnUsers().length,
@@ -641,9 +688,24 @@ app.patch('/api/admin/users/:id', async (req, reply) => {
   const b = req.body || {};
   if (b.display_name !== undefined) patch.display_name = String(b.display_name).slice(0, 60);
   if (b.enabled !== undefined) patch.enabled = b.enabled ? 1 : 0;
-  if (b.expires_at !== undefined) patch.expires_at = b.expires_at ? new Date(Date.parse(b.expires_at)).toISOString() : null;
-  if (b.uuid !== undefined && /^[0-9a-f-]{36}$/i.test(b.uuid)) patch.uuid = b.uuid;
-  const u = cdb.setUserState(id, patch, 'admin');
+  if (b.expires_at !== undefined) {
+    if (b.expires_at === null || b.expires_at === '') patch.expires_at = null;
+    else {
+      const t = Date.parse(b.expires_at);
+      if (!Number.isFinite(t)) return reply.code(400).send({ ok: false, error: 'invalid_expiry' });
+      patch.expires_at = new Date(t).toISOString();
+    }
+  }
+  if (b.uuid !== undefined) {
+    if (!isUuid(b.uuid)) return reply.code(400).send({ ok: false, error: 'invalid_uuid' });
+    patch.uuid = b.uuid;
+  }
+  let u;
+  try { u = cdb.setUserState(id, patch, 'admin'); }
+  catch (e) {
+    if (String(e.message).includes('UNIQUE')) return reply.code(409).send({ ok: false, error: 'uuid_taken' });
+    throw e;
+  }
   if (!u) return reply.code(404).send({ ok: false, error: 'not_found' });
   if (patch.uuid || patch.enabled !== undefined) await applyConfig().catch(() => {});
   return reply.send({ ok: true, user: publicUser(u) });
@@ -943,9 +1005,7 @@ app.get('/api/vpn/status', async (req, reply) => {
     used_bytes: stats.used_bytes,
     remaining_bytes: stats.remaining_bytes,
     mode: control.publicTransport,
-    public_endpoint: control.publicTransport === 'tcp'
-      ? `${control.publicTcpHost}:${control.publicTcpPort}`
-      : control.public_https_host,
+    public_endpoint: publicEndpointString(),
     server_time: new Date().toISOString()
   });
 });
@@ -1009,9 +1069,7 @@ app.get('/api/friend/import', async (req, reply) => {
   const uri = vlessUri(u, deviceId);
   if (!s || !uri) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
   const tcpPublic = control.publicTransport === 'tcp';
-  const origin = tcpPublic
-    ? `http://${control.publicTcpHost}:${control.publicTcpPort}`
-    : (control.public_https_host ? `https://${control.public_https_host}` : `${req.protocol}://${req.headers.host}`);
+  const origin = publicOrigin();
   const subUrl = `${origin}/api/sub/${s.token}${deviceId && !tcpPublic ? `?device=${deviceId}` : ''}`;
   const remark = String(u.display_name || u.username).replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) || 'TikTunnel';
   const serverReady = processAlive(readPid('sing-box.pid'));
@@ -1058,7 +1116,7 @@ function experimentalImportHandler(req, reply) {
   // validate URI
   if (!/^vless:\/\/|^vmess:\/\//.test(uri)) return reply.code(400).send({ ok: false, error: 'invalid_uri' });
   const s = cdb.getSubscription(u.id);
-  const origin = cfg.server_address ? `http://${cfg.server_address}:${cfg.server_port}` : (control.public_https_host ? `https://${control.public_https_host}` : `${req.protocol}://${req.headers.host}`);
+  const origin = cfg.server_address ? `${cfg.tls_mode === 'tls' ? 'https' : 'http'}://${cfg.server_address}:${cfg.server_port}` : publicOrigin();
   const subUrl = `${origin}/api/experimental/sub/${s.token}${deviceId ? `?device=${deviceId}` : ''}`;
   const remark = ((u.display_name || u.username) + ' Experimental').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40);
   const serverReady = true;
@@ -1119,7 +1177,7 @@ app.post('/api/admin/experimental', async (req, reply) => {
   if (b.sni !== undefined) patch.sni = String(b.sni).trim().slice(0, 255);
   if (b.host !== undefined) patch.host = String(b.host).trim().slice(0, 255);
   if (b.ws_path !== undefined) patch.ws_path = String(b.ws_path).trim().slice(0, 255) || '/vpn';
-  if (b.uuid !== undefined && /^[0-9a-f-]{36}$/i.test(b.uuid)) patch.uuid = b.uuid;
+  if (b.uuid !== undefined && isUuid(b.uuid)) patch.uuid = b.uuid;
   if (b.uuid_mode !== undefined && ['per_user','shared'].includes(b.uuid_mode)) patch.uuid_mode = b.uuid_mode;
   // rollback backup
   try {
@@ -1521,12 +1579,58 @@ function processAlive(pid) {
 function readPid(name) {
   try { return Number(fs.readFileSync(path.join(ROOT, 'logs', `${name}.pid`), 'utf8').trim()); } catch { return 0; }
 }
+function fdCount() {
+  try { return fs.readdirSync('/proc/self/fd').length; } catch { return null; }
+}
+function procRssKb() {
+  try {
+    const m = fs.readFileSync('/proc/self/status', 'utf8').match(/VmRSS:\s+(\d+)\s+kB/);
+    return m ? Number(m[1]) : null;
+  } catch { return null; }
+}
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+function tlsStatus() {
+  if (!control.tls_enabled) return { enabled: false, reason: 'no_certificate_configured' };
+  try {
+    const certPem = fs.readFileSync(control.tls_cert, 'utf8');
+    const keyPem = fs.readFileSync(control.tls_key, 'utf8');
+    const cert = new crypto.X509Certificate(certPem);
+    const key = crypto.createPrivateKey(keyPem);
+    const info = certificateInfo(cert, key, { hostnames: control.tls_hostnames || [] });
+    return {
+      enabled: true,
+      cert_file: control.tls_cert,
+      hostnames: control.tls_hostnames,
+      valid_from: info.valid_from,
+      valid_to: info.valid_to,
+      days_left: info.days_left,
+      expired: info.expired,
+      key_matches: info.key_matches,
+      subject: info.subject,
+      issuer: info.issuer,
+      san: info.san,
+      fingerprint256: info.fingerprint256,
+      min_version: control.tls_min_version,
+      max_version: control.tls_max_version,
+      mux: readJson(path.join(ROOT, 'logs', 'mux-status.json'))?.tls || null
+    };
+  } catch (e) {
+    return { enabled: true, error: e.message };
+  }
+}
 function systemStats() {
   const r = ram();
+  const dbSize = (() => { try { return fs.statSync(cdb.DB_PATH).size; } catch { return null; } })();
   return {
     cpu_pct: cpuPct(), ram_used_kb: r.used_kb, ram_total_kb: r.total_kb,
     disk_total: disk().total, disk_free: disk().free,
     uptime_s: Math.floor(process.uptime()),
+    process_rss_kb: procRssKb(),
+    fd_count: fdCount(),
+    db_size_bytes: dbSize,
+    ws: wsStats(),
     api_latency_ms: apiTimes.length ? +(apiTimes.reduce((a, b) => a + b, 0) / apiTimes.length).toFixed(2) : 0
   };
 }
@@ -1564,29 +1668,246 @@ app.get('/api/monitor/performance', async (req, reply) => {
   return reply.send({ ok: true, metrics: cdb.metrics(120), note: 'Observed values from this host only.' });
 });
 
-const wss = new WebSocketServer({ noServer: true });
-const wsHeartbeat = setInterval(() => {
-  for (const set of activeWs.values()) {
-    for (const pair of set) {
+app.get('/api/transport', async (req, reply) => {
+  const ep = publicEndpoint();
+  const tls = tlsStatus();
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    transport: ep.transport,
+    tls: ep.tls,
+    host: ep.host,
+    port: ep.port,
+    sni: ep.sni,
+    ws_path: control.ws_path,
+    alpn: ep.tls ? ['http/1.1'] : [],
+    tls_min_version: control.tls_min_version,
+    tls_max_version: control.tls_max_version,
+    certificate_valid: tls.enabled ? (tls.error ? false : !tls.expired) : false,
+    certificate_expires: tls.valid_to || null,
+    certificate_days_left: tls.days_left ?? null,
+    note: 'Client VPN URIs are issued by authenticated endpoints. This discovery endpoint contains no secret.'
+  });
+});
+
+app.get('/api/admin/connections', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  const open = cdb.db.prepare(`SELECT s.id, s.user_id, u.username, s.device_id, s.ts_start, s.last_traffic_at,
+      s.upload_bytes, s.download_bytes, s.remote
+    FROM connection_sessions s JOIN users u ON u.id=s.user_id
+    WHERE s.ts_end IS NULL ORDER BY s.id DESC LIMIT 500`).all();
+  const pairs = [...wsPairs].map((p) => ({
+    id: p.id, user_id: p.user.id, username: p.user.username, device_id: p.deviceId,
+    started_at: new Date(p.startedAt).toISOString(), remote: p.remote,
+    up_bytes: p.upBytes, down_bytes: p.downBytes,
+    last_activity: new Date(p.lastActivity).toISOString()
+  }));
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ws: wsStats(), open_sessions: open, pairs });
+});
+
+app.get('/api/admin/tls', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ...tlsStatus() });
+});
+
+app.get('/api/admin/health', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  let dbIntegrity = null;
+  try { dbIntegrity = cdb.db.prepare('PRAGMA integrity_check').get(); } catch (e) { dbIntegrity = { integrity_check: e.message }; }
+  const sbPid = readPid('sing-box.pid');
+  const tls = tlsStatus();
+  const checks = {
+    api: true,
+    sing_box_process: processAlive(sbPid),
+    sing_box_config: (() => { try { return fs.existsSync(path.join(ROOT, 'config', 'sing-box.json')); } catch { return false; } })(),
+    db_integrity: String(dbIntegrity?.integrity_check || '').toLowerCase() === 'ok',
+    tls_configured: !!control.tls_enabled,
+    tls_valid: !control.tls_enabled || (!!tls.enabled && !tls.error && !tls.expired && tls.key_matches !== false),
+    ws_proxy: processAlive(readPid('port-mux.pid')),
+    quota_worker: true
+  };
+  const ok = checks.api && checks.sing_box_process && checks.db_integrity && checks.tls_valid;
+  return reply.code(ok ? 200 : 503).send({
+    ok, checks, db_integrity: dbIntegrity, tls, ws: wsStats(),
+    process: { pid: process.pid, rss_kb: procRssKb(), fd_count: fdCount(), uptime_s: Math.floor(process.uptime()) },
+    server_time: new Date().toISOString()
+  });
+});
+
+app.get('/api/admin/metrics', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  const users = cdb.listUsers().filter((u) => !u.revoked_at);
+  const total = cdb.db.prepare('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down FROM traffic_usage').get();
+  const stats = systemStats();
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    ts: new Date().toISOString(),
+    process: { pid: process.pid, rss_kb: procRssKb(), fd_count: fdCount(), uptime_s: Math.floor(process.uptime()), cpu_pct: stats.cpu_pct },
+    host: { ram_used_kb: stats.ram_used_kb, ram_total_kb: stats.ram_total_kb, disk_free: stats.disk_free, disk_total: stats.disk_total },
+    db: { size_bytes: stats.db_size_bytes, integrity: (() => { try { return cdb.db.prepare('PRAGMA quick_check').get(); } catch (e) { return { error: e.message }; } })() },
+    ws: wsStats(),
+    tls: tlsStatus(),
+    traffic: { up: Number(total.up), down: Number(total.down), total: Number(total.up) + Number(total.down) },
+    accounts: { friends: users.length, max_friends: envcfg.maxUsers }
+  });
+});
+
+const wss = new WebSocketServer({
+  noServer: true,
+  maxPayload: Number(control.ws_max_payload || 1024 * 1024),
+  perMessageDeflate: false,
+  clientTracking: false
+});
+const wsPairs = new Set();
+const wsPerUser = new Map();
+let wsSeq = 0;
+let wsTotalConnections = 0;
+let wsRejected = 0;
+const wsRejectReasons = new Map();
+const wsCloseReasons = new Map();
+
+function rejectReason(reason) {
+  wsRejected++;
+  wsRejectReasons.set(reason, (wsRejectReasons.get(reason) || 0) + 1);
+}
+
+function wsStats() {
+  let up = 0, down = 0;
+  const users = new Map();
+  for (const p of wsPairs) {
+    up += p.upBytes;
+    down += p.downBytes;
+    users.set(p.user.id, (users.get(p.user.id) || 0) + 1);
+  }
+  return {
+    active_connections: wsPairs.size,
+    total_connections: wsTotalConnections,
+    rejected: wsRejected,
+    reject_reasons: Object.fromEntries(wsRejectReasons),
+    close_reasons: Object.fromEntries(wsCloseReasons),
+    users: users.size,
+    bytes: { up, down, total: up + down },
+    max_connections: Number(control.ws_max_connections || 2000),
+    max_connections_per_user: Number(control.ws_max_connections_per_user || 8),
+    max_payload: Number(control.ws_max_payload || 1024 * 1024),
+    heartbeat_ms: Number(control.ws_heartbeat_ms || 30000),
+    idle_timeout_ms: Number(control.ws_idle_timeout_ms || 120000)
+  };
+}
+
+function queueSend(sock, queue, data) {
+  if (sock.readyState === WebSocket.OPEN) {
+    if (sock.bufferedAmount > Number(control.ws_queue_bytes || 1024 * 1024)) return false;
+    try { sock.send(data, { binary: true }); } catch { return false; }
+    return true;
+  }
+  const size = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
+  if (queue.items.length >= Number(control.ws_queue_limit || 64) || queue.bytes + size > Number(control.ws_queue_bytes || 1024 * 1024)) {
+    return false;
+  }
+  queue.items.push(data);
+  queue.bytes += size;
+  return true;
+}
+function drainQueue(sock, queue) {
+  while (queue.items.length && sock.readyState === WebSocket.OPEN) {
+    const data = queue.items.shift();
+    queue.bytes -= Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
+    try { sock.send(data, { binary: true }); } catch { return false; }
+    if (sock.bufferedAmount > Number(control.ws_queue_bytes || 1024 * 1024)) break;
+  }
+  return queue.items.length === 0;
+}
+
+function flushPair(pair, final = false) {
+  if (!pair || pair.closed && !final) return;
+  const du = pair.upBytes - pair.countedUp;
+  const dd = pair.downBytes - pair.countedDown;
+  const iso = cdb.now();
+  if (du > 0 || dd > 0) {
+    try {
+      cdb.recordTraffic(pair.user.id, du, dd, 'ws-proxy', iso);
+      pair.countedUp = pair.upBytes;
+      pair.countedDown = pair.downBytes;
+    } catch (e) {
+      process.stderr.write(`ws traffic flush failed: ${e.message}\n`);
+    }
+    if (pair.deviceId) {
       try {
-        if (!pair.alive) {
-          pair.client.terminate();
-          pair.upstream.terminate();
-          continue;
-        }
-        pair.alive = false;
-        if (pair.client.readyState === WebSocket.OPEN) pair.client.ping();
+        cdb.addDeviceTraffic(pair.deviceId, du, dd, iso);
+        deviceLastTraffic.set(pair.deviceId, Date.now());
       } catch {}
     }
   }
-}, 30000);
-wsHeartbeat.unref();
-function closeUserConnections(userId) {
+  if (pair.sid) {
+    try {
+      cdb.db.prepare('UPDATE connection_sessions SET upload_bytes=?, download_bytes=?, last_traffic_at=? WHERE id=?')
+        .run(pair.upBytes, pair.downBytes, iso, pair.sid);
+    } catch {}
+  }
+}
+
+function closePair(pair, code = 1000, reason = 'normal') {
+  if (!pair || pair.closed) return;
+  wsCloseReasons.set(`${code}:${reason}`, (wsCloseReasons.get(`${code}:${reason}`) || 0) + 1);
+  pair.closed = true;
+  if (pair.flushTimer) clearTimeout(pair.flushTimer);
+  pair.flushTimer = null;
+  try { flushPair(pair, true); } catch {}
+  try {
+    cdb.db.prepare('UPDATE connection_sessions SET ts_end=?, upload_bytes=?, download_bytes=?, status=? WHERE id=?')
+      .run(cdb.now(), pair.upBytes, pair.downBytes, code === 1000 ? 'closed' : `closed_${code}`, pair.sid);
+  } catch {}
+  const set = activeWs.get(pair.user.id);
+  if (set) {
+    set.delete(pair);
+    if (set.size === 0) activeWs.delete(pair.user.id);
+  }
+  wsPairs.delete(pair);
+  const n = (wsPerUser.get(pair.user.id) || 1) - 1;
+  if (n > 0) wsPerUser.set(pair.user.id, n); else wsPerUser.delete(pair.user.id);
+  bumpLiveTraffic(pair.user.id, -pair.upBytes, -pair.downBytes);
+  if (!activeWs.has(pair.user.id)) {
+    liveTraffic.delete(pair.user.id);
+    lastTrafficSeen.delete(pair.user.id);
+    speedPrev.delete(pair.user.id);
+  }
+  try { pair.client.close(code, String(reason).slice(0, 120)); } catch {}
+  try { pair.upstream.close(code, String(reason).slice(0, 120)); } catch {}
+  setTimeout(() => {
+    try { if (pair.client.readyState !== WebSocket.CLOSED) pair.client.terminate(); } catch {}
+    try { if (pair.upstream.readyState !== WebSocket.CLOSED) pair.upstream.terminate(); } catch {}
+  }, 1000).unref();
+}
+
+function closeUserConnections(userId, reason = 'account_disabled') {
   const set = activeWs.get(userId);
   if (!set) return;
-  for (const c of set) { try { c.client.close(); } catch {} try { c.upstream.close(); } catch {} }
-  activeWs.delete(userId);
+  for (const pair of [...set]) closePair(pair, 1008, reason);
 }
+function closeAllWs(reason = 'server_shutdown') {
+  for (const pair of [...wsPairs]) closePair(pair, 1001, reason);
+}
+
+const wsHeartbeat = setInterval(() => {
+  const now = Date.now();
+  for (const pair of [...wsPairs]) {
+    if (pair.closed) continue;
+    if (now - pair.lastActivity > Number(control.ws_idle_timeout_ms || 120000)) {
+      closePair(pair, 1001, 'idle_timeout');
+      continue;
+    }
+    if (!pair.alive || !pair.upAlive) {
+      closePair(pair, 1001, 'heartbeat_timeout');
+      continue;
+    }
+    pair.alive = false;
+    pair.upAlive = false;
+    try { if (pair.client.readyState === WebSocket.OPEN) pair.client.ping(); } catch {}
+    try { if (pair.upstream.readyState === WebSocket.OPEN) pair.upstream.ping(); } catch {}
+  }
+}, Number(control.ws_heartbeat_ms || 30000));
+wsHeartbeat.unref();
+
 function bumpLiveTraffic(userId, up, down) {
   const cur = liveTraffic.get(userId) || { up: 0, down: 0 };
   cur.up += up;
@@ -1620,7 +1941,7 @@ function liveStats(user) {
   return {
     active,
     tunnel_open: wsOpen,
-    transport_observed: active && !wsOpen ? 'tcp' : (wsOpen ? 'ws' : null),
+    transport_observed: active && !wsOpen ? (control.publicTransport === 'tcp' ? 'tcp' : 'tls') : (wsOpen ? 'ws' : null),
     last_traffic_at: lastData > 0 ? new Date(lastData).toISOString() : null,
     up_bps: Math.round(upBps),
     down_bps: Math.round(downBps),
@@ -1635,10 +1956,26 @@ function liveStats(user) {
     remaining_bytes: Math.max(0, (user.quota_bytes || 0) - usedUpload - usedDownload)
   };
 }
+
 app.server.on('upgrade', (req, socket, head) => {
-  const u = new URL(req.url || '/', 'http://localhost');
-  let token = u.pathname.startsWith('/vpn/') ? u.pathname.slice('/vpn/'.length) : null;
-  if (!token || control.vpn_mode !== 'ws') { socket.destroy(); return; }
+  const remote = req.socket?.remoteAddress || '';
+  if (rateLimited(req, 'ws_upgrade', 120, 60000)) {
+    rejectReason('rate_limited');
+    try { socket.destroy(); } catch {}
+    return;
+  }
+  let u;
+  try { u = new URL(req.url || '/', 'http://localhost'); } catch {
+    rejectReason('bad_url');
+    try { socket.destroy(); } catch {}
+    return;
+  }
+  if (!u.pathname.startsWith('/vpn/')) {
+    rejectReason('bad_path');
+    try { socket.destroy(); } catch {}
+    return;
+  }
+  let token = u.pathname.slice('/vpn/'.length);
   let deviceId = null;
   const dot = token.lastIndexOf('.');
   if (dot > 0) {
@@ -1646,85 +1983,106 @@ app.server.on('upgrade', (req, socket, head) => {
     if (cdb.validDeviceId(candidate)) { token = token.slice(0, dot); deviceId = candidate; }
   }
   const user = cdb.getUserByToken(token);
-  if (!user || !accountReady(user)) { socket.destroy(); return; }
+  if (!user || !accountReady(user)) {
+    rejectReason('unauthorized');
+    try { socket.destroy(); } catch {}
+    return;
+  }
+  if (wsPairs.size >= Number(control.ws_max_connections || 2000)) {
+    rejectReason('server_connection_limit');
+    try { socket.destroy(); } catch {}
+    return;
+  }
+  if ((wsPerUser.get(user.id) || 0) >= Number(control.ws_max_connections_per_user || 8)) {
+    rejectReason('user_connection_limit');
+    try { socket.destroy(); } catch {}
+    return;
+  }
   if (deviceId) {
     const known = cdb.getDevice(user.id, deviceId);
     cdb.upsertDevice(user.id, deviceId);
     if (!known) cdb.notify({ userId: user.id, role: 'friend', type: 'device',
       title: 'Thiết bị mới đã kết nối VPN', body: `Device ID: ${deviceId}` });
   }
+  const handshakeTimer = setTimeout(() => {
+    rejectReason('handshake_timeout');
+    try { socket.destroy(); } catch {}
+  }, Number(control.ws_handshake_timeout_ms || 10000));
   wss.handleUpgrade(req, socket, head, (ws) => {
+    clearTimeout(handshakeTimer);
     let up;
-    try { up = new WebSocket(`ws://${control.singbox_ws_host}:${control.singbox_ws_port}${control.ws_path}`); }
-    catch { ws.close(); return; }
-    const pair = { client: ws, upstream: up, upBytes: 0, downBytes: 0, deviceId, lastTouch: 0,
-      countedUp: 0, countedDown: 0, alive: true };
-    ws.on('pong', () => { pair.alive = true; });
+    try {
+      up = new WebSocket(`ws://${control.singbox_ws_host}:${control.singbox_ws_port}${control.ws_path}`, {
+        perMessageDeflate: false,
+        maxPayload: Number(control.ws_max_payload || 1024 * 1024),
+        handshakeTimeout: Number(control.ws_handshake_timeout_ms || 10000),
+        headers: { 'X-Tiktunnel-User': String(user.id) }
+      });
+    } catch {
+      rejectReason('upstream_error');
+      try { ws.close(1011, 'upstream_error'); } catch {}
+      return;
+    }
+    wsTotalConnections++;
+    let sid = null;
+    try {
+      sid = Number(cdb.db.prepare('INSERT INTO connection_sessions (user_id, ts_start, remote, device_id) VALUES (?, ?, ?, ?)')
+        .run(user.id, cdb.now(), remote, deviceId).lastInsertRowid);
+    } catch {}
+    const pair = {
+      id: ++wsSeq, client: ws, upstream: up, user, deviceId, sid,
+      upBytes: 0, downBytes: 0, countedUp: 0, countedDown: 0,
+      alive: true, upAlive: true, closed: false,
+      lastActivity: Date.now(), lastFlush: Date.now(),
+      clientQueue: { items: [], bytes: 0 }, upQueue: { items: [], bytes: 0 },
+      flushTimer: null, startedAt: Date.now(), remote
+    };
+    wsPairs.add(pair);
+    wsPerUser.set(user.id, (wsPerUser.get(user.id) || 0) + 1);
     if (!activeWs.has(user.id)) activeWs.set(user.id, new Set());
     activeWs.get(user.id).add(pair);
-    const sid = cdb.db.prepare('INSERT INTO connection_sessions (user_id, ts_start, remote, device_id) VALUES (?, ?, ?, ?)')
-      .run(user.id, cdb.now(), req.socket.remoteAddress || '', deviceId).lastInsertRowid;
-    function touch() {
-      const t = Date.now();
-      if (t - pair.lastTouch < 5000) return;
-      pair.lastTouch = t;
-      const iso = cdb.now();
-      cdb.db.prepare('UPDATE connection_sessions SET last_traffic_at=? WHERE id=?').run(iso, Number(sid));
-      if (deviceId) {
-        deviceLastTraffic.set(deviceId, t);
-        cdb.addDeviceTraffic(deviceId, pair.upBytes - pair.countedUp, pair.downBytes - pair.countedDown, iso);
-        pair.countedUp = pair.upBytes; pair.countedDown = pair.downBytes;
-      }
-    }
-    function finish() {
-      if (pair.done) return;
-      pair.done = true;
-      const set = activeWs.get(user.id);
-      if (set) {
-        set.delete(pair);
-        if (set.size === 0) activeWs.delete(user.id);
-      }
-      cdb.db.prepare('UPDATE connection_sessions SET ts_end=?, upload_bytes=?, download_bytes=?, status=? WHERE id=?')
-        .run(cdb.now(), pair.upBytes, pair.downBytes, 'closed', Number(sid));
-      cdb.recordTraffic(user.id, pair.upBytes, pair.downBytes, 'ws-proxy');
-      if (deviceId && (pair.upBytes > pair.countedUp || pair.downBytes > pair.countedDown)) {
-        cdb.addDeviceTraffic(deviceId, pair.upBytes - pair.countedUp, pair.downBytes - pair.countedDown);
-      }
-      bumpLiveTraffic(user.id, -pair.upBytes, -pair.downBytes);
-      if (!activeWs.has(user.id)) {
-        liveTraffic.delete(user.id);
-        lastTrafficSeen.delete(user.id);
-        speedPrev.delete(user.id);
-      }
-      try { ws.close(); } catch {}
-      try { up.close(); } catch {}
-    }
-    const clientQueue = [];
-    const upQueue = [];
+    try { ws._socket?.setNoDelay(true); up._socket?.setNoDelay(true); } catch {}
+
+    const scheduleFlush = () => {
+      if (pair.closed || pair.flushTimer) return;
+      pair.flushTimer = setTimeout(() => {
+        pair.flushTimer = null;
+        if (!pair.closed) flushPair(pair, false);
+      }, Number(control.ws_flush_ms || 2000));
+      pair.flushTimer.unref();
+    };
+
+    ws.on('pong', () => { pair.alive = true; pair.lastActivity = Date.now(); });
+    up.on('pong', () => { pair.upAlive = true; pair.lastActivity = Date.now(); });
     ws.on('message', (d) => {
+      if (pair.closed) return;
       const n = Buffer.isBuffer(d) ? d.length : Buffer.byteLength(String(d));
       pair.upBytes += n;
+      pair.lastActivity = Date.now();
       bumpLiveTraffic(user.id, n, 0);
-      touch();
-      if (up.readyState === WebSocket.OPEN) up.send(d); else clientQueue.push(d);
+      if (!queueSend(up, pair.clientQueue, d)) { closePair(pair, 1013, 'upstream_queue_overflow'); return; }
+      scheduleFlush();
     });
     up.on('message', (d) => {
+      if (pair.closed) return;
       const n = Buffer.isBuffer(d) ? d.length : Buffer.byteLength(String(d));
       pair.downBytes += n;
+      pair.lastActivity = Date.now();
       bumpLiveTraffic(user.id, 0, n);
-      touch();
-      if (ws.readyState === WebSocket.OPEN) ws.send(d); else upQueue.push(d);
+      if (!queueSend(ws, pair.upQueue, d)) { closePair(pair, 1013, 'client_queue_overflow'); return; }
+      scheduleFlush();
     });
     up.on('open', () => {
-      for (const d of clientQueue.splice(0)) up.send(d);
+      pair.upAlive = true;
+      pair.lastActivity = Date.now();
+      drainQueue(up, pair.clientQueue);
     });
-    ws.on('open', () => {
-      for (const d of upQueue.splice(0)) ws.send(d);
-    });
-    ws.on('close', finish);
-    up.on('close', finish);
-    ws.on('error', finish);
-    up.on('error', finish);
+    ws.on('open', () => { drainQueue(ws, pair.upQueue); });
+    ws.on('close', () => closePair(pair, 1000, 'client_closed'));
+    up.on('close', () => closePair(pair, 1000, 'upstream_closed'));
+    ws.on('error', () => closePair(pair, 1011, 'client_error'));
+    up.on('error', () => closePair(pair, 1011, 'upstream_error'));
+    ws.on('unexpected-response', () => closePair(pair, 1011, 'unexpected_response'));
   });
 });
 
@@ -1788,6 +2146,8 @@ async function main() {
   }, 60000).unref();
   const shutdown = async () => {
     clearInterval(wsHeartbeat);
+    try { closeAllWs('server_shutdown'); } catch {}
+    await new Promise((r) => setTimeout(r, 150));
     try { await app.close(); } finally { process.exit(0); }
   };
   process.on('SIGTERM', shutdown);

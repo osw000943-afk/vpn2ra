@@ -6,19 +6,34 @@ const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
 const ROOT = path.resolve(__dirname, '..');
-const DB_PATH = path.join(ROOT, 'database', 'control.db');
+const runtime = require('../config/runtime');
+const DB_PATH = runtime.control.db_path || path.join(ROOT, 'database', 'control.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA synchronous = NORMAL;');
 db.exec('PRAGMA busy_timeout = 5000;');
+db.exec('PRAGMA temp_store = MEMORY;');
+db.exec('PRAGMA cache_size = -20000;');
+db.exec('PRAGMA mmap_size = 67108864;');
+db.exec('PRAGMA wal_autocheckpoint = 1000;');
+db.exec('PRAGMA journal_size_limit = 67108864;');
+try { fs.chmodSync(DB_PATH, 0o600); } catch {}
+
+const stmtCache = new Map();
+function stmt(sql) {
+  let s = stmtCache.get(sql);
+  if (!s) { s = db.prepare(sql); stmtCache.set(sql, s); }
+  return s;
+}
 
 const now = () => new Date().toISOString();
 
 function migrate() {
   db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
-  const applied = new Set(db.prepare('SELECT version FROM schema_migrations').all().map((r) => r.version));
+  const applied = new Set(stmt('SELECT version FROM schema_migrations').all().map((r) => r.version));
 
   if (!applied.has(1)) {
     db.exec('BEGIN');
@@ -126,7 +141,7 @@ function migrate() {
         CREATE INDEX idx_audit_ts ON audit_logs(ts);
         CREATE INDEX idx_metrics_ts ON server_metrics(ts);
       `);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(1, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(1, now());
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
@@ -173,11 +188,11 @@ function migrate() {
         );
         CREATE INDEX idx_security_ts ON security_events(id DESC);
       `);
-      const cols = new Set(db.prepare('PRAGMA table_info(connection_sessions)').all().map((r) => r.name));
+      const cols = new Set(stmt('PRAGMA table_info(connection_sessions)').all().map((r) => r.name));
       if (!cols.has('device_id')) db.exec('ALTER TABLE connection_sessions ADD COLUMN device_id TEXT');
       if (!cols.has('last_traffic_at')) db.exec('ALTER TABLE connection_sessions ADD COLUMN last_traffic_at TEXT');
       db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_device ON connection_sessions(device_id, id DESC)');
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(2, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(2, now());
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
@@ -187,10 +202,10 @@ function migrate() {
   if (!applied.has(3)) {
     db.exec('BEGIN');
     try {
-      const cols = new Set(db.prepare('PRAGMA table_info(devices)').all().map((r) => r.name));
+      const cols = new Set(stmt('PRAGMA table_info(devices)').all().map((r) => r.name));
       if (!cols.has('upload_bytes')) db.exec('ALTER TABLE devices ADD COLUMN upload_bytes INTEGER NOT NULL DEFAULT 0');
       if (!cols.has('download_bytes')) db.exec('ALTER TABLE devices ADD COLUMN download_bytes INTEGER NOT NULL DEFAULT 0');
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(3, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(3, now());
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
@@ -210,7 +225,7 @@ function migrate() {
         );
         CREATE INDEX idx_notif_user ON notifications(user_id, id DESC);
       `);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(4, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(4, now());
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
@@ -224,14 +239,14 @@ function migrate() {
           created_at TEXT NOT NULL
         );
       `);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(5, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(5, now());
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
   if (!applied.has(6)) {
     db.exec('BEGIN');
     try {
-      const cols = new Set(db.prepare('PRAGMA table_info(devices)').all().map((r) => r.name));
+      const cols = new Set(stmt('PRAGMA table_info(devices)').all().map((r) => r.name));
       for (const [col, def] of Object.entries({
         platform: "TEXT NOT NULL DEFAULT ''",
         kind: "TEXT NOT NULL DEFAULT 'unknown'",
@@ -240,14 +255,14 @@ function migrate() {
       })) {
         if (!cols.has(col)) db.exec(`ALTER TABLE devices ADD COLUMN ${col} ${def}`);
       }
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(6, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(6, now());
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
   if (!applied.has(7)) {
     db.exec('BEGIN');
     try {
-      const cols = new Set(db.prepare('PRAGMA table_info(traffic_usage)').all().map((r) => r.name));
+      const cols = new Set(stmt('PRAGMA table_info(traffic_usage)').all().map((r) => r.name));
       if (!cols.has('overhead_bytes')) db.exec('ALTER TABLE traffic_usage ADD COLUMN overhead_bytes INTEGER NOT NULL DEFAULT 0');
       db.exec(`
         CREATE TABLE IF NOT EXISTS research_runs (
@@ -277,7 +292,7 @@ function migrate() {
         );
         CREATE INDEX IF NOT EXISTS idx_carrier_user_ts ON carrier_reports(user_id, id DESC);
       `);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(7, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(7, now());
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
@@ -301,7 +316,7 @@ function migrate() {
         CREATE INDEX IF NOT EXISTS idx_api_tokens_access ON api_tokens(token_hash);
         CREATE INDEX IF NOT EXISTS idx_api_tokens_refresh ON api_tokens(refresh_hash);
       `);
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(8, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(8, now());
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
@@ -309,34 +324,52 @@ function migrate() {
     db.exec('BEGIN');
     try {
       db.exec('CREATE INDEX IF NOT EXISTS idx_api_tokens_expiry ON api_tokens(refresh_expires_at, access_expires_at)');
-      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(9, now());
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(9, now());
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
+  if (!applied.has(10)) {
+    db.exec('BEGIN');
+    try {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_users_active ON users(revoked_at, enabled, exhausted, expires_at);
+        CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id, role);
+        CREATE INDEX IF NOT EXISTS idx_conn_user_end ON connection_sessions(user_id, ts_end, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_conn_device_end ON connection_sessions(device_id, ts_end, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_traffic_user_source ON traffic_usage(user_id, source, ts);
+        CREATE INDEX IF NOT EXISTS idx_devices_user_last ON devices(user_id, last_seen DESC);
+        CREATE INDEX IF NOT EXISTS idx_notif_unread ON notifications(user_id, read_at, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_security_action ON security_events(action, id DESC);
+      `);
+      db.prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(10, now());
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+  try { db.exec('PRAGMA optimize;'); } catch {}
   return applied;
 }
 migrate();
 
 function audit(actor, action, target = '', detail = '') {
-  db.prepare('INSERT INTO audit_logs (ts, actor, action, target, detail) VALUES (?, ?, ?, ?, ?)')
+  stmt('INSERT INTO audit_logs (ts, actor, action, target, detail) VALUES (?, ?, ?, ?, ?)')
     .run(now(), String(actor), String(action), String(target), String(detail));
 }
 
 function getSetting(key, fallback = null) {
-  const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  const r = stmt('SELECT value FROM settings WHERE key = ?').get(key);
   return r ? r.value : fallback;
 }
 function setSetting(key, value) {
-  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, String(value));
+  stmt('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, String(value));
 }
 
 function adminExists() {
-  return !!db.prepare('SELECT 1 FROM admins LIMIT 1').get();
+  return !!stmt('SELECT 1 FROM admins LIMIT 1').get();
 }
 function createAdmin(username, hash) {
   db.exec('BEGIN');
   try {
-    db.prepare('INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)')
+    stmt('INSERT INTO admins (username, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?)')
       .run(username, hash, now(), now());
     setSetting('admin_setup_complete', '1');
     audit('system', 'admin_created', username);
@@ -349,55 +382,55 @@ function seedAdminFromEnv(username, hash) {
     createAdmin(username, hash);
     return;
   }
-  db.prepare('UPDATE admins SET username = ?, password_hash = ?, updated_at = ? WHERE id = ?')
+  stmt('UPDATE admins SET username = ?, password_hash = ?, updated_at = ? WHERE id = ?')
     .run(username, hash, now(), existing.id);
   setSetting('admin_setup_complete', '1');
   audit('system', 'admin_synced_from_env', 'admin');
 }
 
 function getAdmin() {
-  return db.prepare('SELECT * FROM admins ORDER BY id LIMIT 1').get();
+  return stmt('SELECT * FROM admins ORDER BY id LIMIT 1').get();
 }
 function updateAdminHash(hash) {
   const a = getAdmin();
-  db.prepare('UPDATE admins SET password_hash=?, updated_at=? WHERE id=?').run(hash, now(), a.id);
+  stmt('UPDATE admins SET password_hash=?, updated_at=? WHERE id=?').run(hash, now(), a.id);
   audit('admin', 'admin_password_changed', a.username);
 }
 
 function friendCount() {
-  return db.prepare('SELECT COUNT(*) AS c FROM users WHERE revoked_at IS NULL').get().c;
+  return stmt('SELECT COUNT(*) AS c FROM users WHERE revoked_at IS NULL').get().c;
 }
 function listUsers() {
-  return db.prepare('SELECT * FROM users ORDER BY id').all();
+  return stmt('SELECT * FROM users ORDER BY id').all();
 }
 function getUser(id) {
-  return db.prepare('SELECT * FROM users WHERE id=?').get(id);
+  return stmt('SELECT * FROM users WHERE id=?').get(id);
 }
 function getUserByUsername(username) {
-  return db.prepare('SELECT * FROM users WHERE username=?').get(username);
+  return stmt('SELECT * FROM users WHERE username=?').get(username);
 }
 function getUserByToken(token) {
-  return db.prepare('SELECT u.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE s.token=?').get(token);
+  return stmt('SELECT u.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE s.token=?').get(token);
 }
 function getVpnClient(userId) {
-  return db.prepare('SELECT * FROM vpn_clients WHERE user_id=?').get(userId);
+  return stmt('SELECT * FROM vpn_clients WHERE user_id=?').get(userId);
 }
 function getSubscription(userId) {
-  return db.prepare('SELECT * FROM subscriptions WHERE user_id=?').get(userId);
+  return stmt('SELECT * FROM subscriptions WHERE user_id=?').get(userId);
 }
 
 function createFriend({ username, displayName, passwordHash, quotaBytes, expiresAt, uuid, token }) {
   const id = crypto.randomUUID();
   db.exec('BEGIN');
   try {
-    const r = db.prepare(`INSERT INTO users
+    const r = stmt(`INSERT INTO users
       (username, display_name, password_hash, enabled, exhausted, created_at, expires_at, quota_bytes)
       VALUES (?, ?, ?, 1, 0, ?, ?, ?)`).run(username, displayName, passwordHash, now(), expiresAt || null, quotaBytes || 0);
     const uid = Number(r.lastInsertRowid);
-    db.prepare('INSERT INTO vpn_clients (user_id, uuid, transport, created_at) VALUES (?, ?, ?, ?)')
+    stmt('INSERT INTO vpn_clients (user_id, uuid, transport, created_at) VALUES (?, ?, ?, ?)')
       .run(uid, uuid || crypto.randomUUID(), 'ws', now());
     const subToken = token || crypto.randomBytes(24).toString('base64url');
-    db.prepare('INSERT INTO subscriptions (user_id, token, path, created_at) VALUES (?, ?, ?, ?)')
+    stmt('INSERT INTO subscriptions (user_id, token, path, created_at) VALUES (?, ?, ?, ?)')
       .run(uid, subToken, `/vpn/${subToken}`, now());
     audit('admin', 'friend_created', username, 'quota=' + (quotaBytes || 0));
     notify({ userId: 0, role: 'admin', type: 'account', title: 'Tài khoản mới', body: `Created ${username}` });
@@ -408,15 +441,15 @@ function createFriend({ username, displayName, passwordHash, quotaBytes, expires
 
 function revokeUserCredentials(userId, role) {
   const t = now();
-  db.prepare('UPDATE api_tokens SET revoked_at=? WHERE user_id=? AND role=? AND revoked_at IS NULL')
+  stmt('UPDATE api_tokens SET revoked_at=? WHERE user_id=? AND role=? AND revoked_at IS NULL')
     .run(t, Number(userId), String(role));
-  db.prepare('DELETE FROM sessions WHERE user_id=? AND role=?').run(Number(userId), String(role));
+  stmt('DELETE FROM sessions WHERE user_id=? AND role=?').run(Number(userId), String(role));
 }
 
 function setFriendPassword(id, hash) {
   db.exec('BEGIN');
   try {
-    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash, id);
+    stmt('UPDATE users SET password_hash=? WHERE id=?').run(hash, id);
     revokeUserCredentials(id, 'friend');
     audit('admin', 'friend_password_reset', String(id));
     db.exec('COMMIT');
@@ -435,9 +468,9 @@ function changeQuota(id, action, deltaBytes, quotaBytes, actor) {
   after = Math.max(0, Math.round(after));
   db.exec('BEGIN');
   try {
-    db.prepare('UPDATE users SET quota_bytes=?, exhausted=CASE WHEN ? > 0 THEN CASE WHEN ? >= ? THEN 1 ELSE 0 END ELSE exhausted END WHERE id=?')
+    stmt('UPDATE users SET quota_bytes=?, exhausted=CASE WHEN ? > 0 THEN CASE WHEN ? >= ? THEN 1 ELSE 0 END ELSE exhausted END WHERE id=?')
       .run(after, after, u.used_upload + u.used_download, after, id);
-    db.prepare('INSERT INTO quota_history (user_id, ts, action, delta_bytes, quota_before, quota_after, actor) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    stmt('INSERT INTO quota_history (user_id, ts, action, delta_bytes, quota_before, quota_after, actor) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, now(), action, after - before, before, after, actor);
     audit(actor, 'quota_' + action, String(id), `delta=${after - before}`);
     db.exec('COMMIT');
@@ -450,14 +483,14 @@ function setUserState(id, patch, actor) {
   if (!u) return null;
   const fields = [];
   const vals = [];
-  for (const k of ['enabled', 'exhausted', 'expires_at', 'display_name', 'uuid']) {
+  for (const k of ['enabled', 'exhausted', 'expires_at', 'display_name']) {
     if (patch[k] !== undefined) { fields.push(`${k}=?`); vals.push(patch[k]); }
   }
   if (fields.length) {
-    db.prepare(`UPDATE users SET ${fields.join(',')} WHERE id=?`).run(...vals, id);
+    stmt(`UPDATE users SET ${fields.join(',')} WHERE id=?`).run(...vals, id);
   }
   if (patch.uuid !== undefined) {
-    db.prepare('UPDATE vpn_clients SET uuid=? WHERE user_id=?').run(patch.uuid, id);
+    stmt('UPDATE vpn_clients SET uuid=? WHERE user_id=?').run(patch.uuid, id);
   }
   audit(actor, 'user_updated', String(id), Object.keys(patch).join(','));
   return getUser(id);
@@ -466,9 +499,9 @@ function setUserState(id, patch, actor) {
 function revokeFriend(id, actor) {
   db.exec('BEGIN');
   try {
-    db.prepare('UPDATE users SET enabled=0, revoked_at=? WHERE id=?').run(now(), id);
-    db.prepare('UPDATE subscriptions SET revoked_at=? WHERE user_id=?').run(now(), id);
-    db.prepare('UPDATE vpn_clients SET revoked_at=? WHERE user_id=?').run(now(), id);
+    stmt('UPDATE users SET enabled=0, revoked_at=? WHERE id=?').run(now(), id);
+    stmt('UPDATE subscriptions SET revoked_at=? WHERE user_id=?').run(now(), id);
+    stmt('UPDATE vpn_clients SET revoked_at=? WHERE user_id=?').run(now(), id);
     revokeUserCredentials(id, 'friend');
     audit(actor, 'friend_revoked', String(id));
     db.exec('COMMIT');
@@ -477,45 +510,49 @@ function revokeFriend(id, actor) {
 }
 
 function recordTraffic(userId, up, down, source = 'ws-proxy', ts = now(), overhead = 0) {
-  if (!up && !down && !overhead) return;
+  const u = Math.max(0, Math.round(Number(up) || 0));
+  const d = Math.max(0, Math.round(Number(down) || 0));
+  const o = Math.max(0, Math.round(Number(overhead) || 0));
+  if (!u && !d && !o) return;
+  if (!Number.isFinite(u) || !Number.isFinite(d) || !Number.isFinite(o) || u > 1e15 || d > 1e15 || o > 1e15) return;
   db.exec('BEGIN');
   try {
-    db.prepare('INSERT INTO traffic_usage (user_id, ts, upload_bytes, download_bytes, total_bytes, source, overhead_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(userId, ts, up, down, up + down, source, Math.max(0, overhead));
-    db.prepare('UPDATE users SET used_upload=used_upload+?, used_download=used_download+?, last_seen=? WHERE id=?')
-      .run(up, down, ts, userId);
+    stmt('INSERT INTO traffic_usage (user_id, ts, upload_bytes, download_bytes, total_bytes, source, overhead_bytes) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(Number(userId), ts, u, d, u + d, String(source), o);
+    stmt('UPDATE users SET used_upload=used_upload+?, used_download=used_download+?, last_seen=? WHERE id=?')
+      .run(u, d, ts, Number(userId));
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 
 function trafficHistory(userId, limit = 100) {
-  return db.prepare('SELECT ts, upload_bytes, download_bytes, total_bytes, overhead_bytes, source FROM traffic_usage WHERE user_id=? ORDER BY id DESC LIMIT ?').all(userId, limit);
+  return stmt('SELECT ts, upload_bytes, download_bytes, total_bytes, overhead_bytes, source FROM traffic_usage WHERE user_id=? ORDER BY id DESC LIMIT ?').all(userId, limit);
 }
 
 function trafficTotals(userId, sinceIso = null) {
   const row = sinceIso
-    ? db.prepare('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down, COALESCE(SUM(overhead_bytes),0) AS overhead FROM traffic_usage WHERE user_id=? AND ts>=?').get(userId, sinceIso)
-    : db.prepare('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down, COALESCE(SUM(overhead_bytes),0) AS overhead FROM traffic_usage WHERE user_id=?').get(userId);
+    ? stmt('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down, COALESCE(SUM(overhead_bytes),0) AS overhead FROM traffic_usage WHERE user_id=? AND ts>=?').get(userId, sinceIso)
+    : stmt('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down, COALESCE(SUM(overhead_bytes),0) AS overhead FROM traffic_usage WHERE user_id=?').get(userId);
   return { up: Number(row.up), down: Number(row.down), overhead: Number(row.overhead), total: Number(row.up) + Number(row.down) };
 }
 
 function trafficSummary(userId, { buckets = 30, sinceIso = null } = {}) {
   const where = sinceIso ? 'AND ts>=?' : '';
   const args = sinceIso ? [userId, sinceIso] : [userId];
-  const daily = db.prepare(`SELECT strftime('%Y-%m-%d', ts) AS bucket,
+  const daily = stmt(`SELECT strftime('%Y-%m-%d', ts) AS bucket,
       COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down,
       COALESCE(SUM(overhead_bytes),0) AS overhead
     FROM traffic_usage WHERE user_id=? ${where} GROUP BY bucket ORDER BY bucket DESC LIMIT ?`)
     .all(...args, buckets);
-  const weekly = db.prepare(`SELECT strftime('%Y-W%W', ts) AS bucket,
+  const weekly = stmt(`SELECT strftime('%Y-W%W', ts) AS bucket,
       COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down
     FROM traffic_usage WHERE user_id=? ${where} GROUP BY bucket ORDER BY bucket DESC LIMIT ?`)
     .all(...args, buckets);
-  const monthly = db.prepare(`SELECT strftime('%Y-%m', ts) AS bucket,
+  const monthly = stmt(`SELECT strftime('%Y-%m', ts) AS bucket,
       COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down
     FROM traffic_usage WHERE user_id=? ${where} GROUP BY bucket ORDER BY bucket DESC LIMIT ?`)
     .all(...args, buckets);
-  const bySource = db.prepare(`SELECT source, COUNT(*) AS records,
+  const bySource = stmt(`SELECT source, COUNT(*) AS records,
       COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down,
       COALESCE(SUM(overhead_bytes),0) AS overhead
     FROM traffic_usage WHERE user_id=? ${where} GROUP BY source ORDER BY (COALESCE(SUM(upload_bytes),0)+COALESCE(SUM(download_bytes),0)) DESC`)
@@ -524,13 +561,13 @@ function trafficSummary(userId, { buckets = 30, sinceIso = null } = {}) {
 }
 
 function sessionHistory(userId, limit = 50) {
-  return db.prepare(`SELECT id, ts_start, ts_end, upload_bytes, download_bytes, status, remote, device_id, last_traffic_at
+  return stmt(`SELECT id, ts_start, ts_end, upload_bytes, download_bytes, status, remote, device_id, last_traffic_at
     FROM connection_sessions WHERE user_id=? ORDER BY id DESC LIMIT ?`).all(Number(userId), limit);
 }
 
 function trafficRates(userId, windowMs = 6000) {
   const since = new Date(Date.now() - Math.max(1000, windowMs)).toISOString();
-  const row = db.prepare(`SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down
+  const row = stmt(`SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down
     FROM traffic_usage WHERE user_id=? AND ts>=?`).get(Number(userId), since);
   const seconds = Math.max(1, windowMs / 1000);
   return {
@@ -552,7 +589,7 @@ function issueApiTokens(userId, role, { accessTtlSec = 3600, refreshTtlSec = 30 
   const ts = now();
   const accessExp = new Date(Date.now() + accessTtlSec * 1000).toISOString();
   const refreshExp = new Date(Date.now() + refreshTtlSec * 1000).toISOString();
-  db.prepare(`INSERT INTO api_tokens (id, user_id, role, token_hash, refresh_hash, created_at, access_expires_at, refresh_expires_at)
+  stmt(`INSERT INTO api_tokens (id, user_id, role, token_hash, refresh_hash, created_at, access_expires_at, refresh_expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, Number(userId), String(role), hashToken(token), hashToken(refreshToken), ts, accessExp, refreshExp);
   return { token, refresh_token: refreshToken, expires_in: accessTtlSec, token_id: id };
@@ -560,24 +597,24 @@ function issueApiTokens(userId, role, { accessTtlSec = 3600, refreshTtlSec = 30 
 
 function findApiToken(token) {
   if (typeof token !== 'string' || token.length < 16) return null;
-  const row = db.prepare('SELECT * FROM api_tokens WHERE token_hash=?').get(hashToken(token));
+  const row = stmt('SELECT * FROM api_tokens WHERE token_hash=?').get(hashToken(token));
   if (!row || row.revoked_at) return null;
   if (Date.parse(row.access_expires_at) <= Date.now()) return null;
   const last = row.last_used_at ? Date.parse(row.last_used_at) : 0;
   if (Date.now() - last > 60000) {
-    db.prepare('UPDATE api_tokens SET last_used_at=? WHERE id=?').run(now(), row.id);
+    stmt('UPDATE api_tokens SET last_used_at=? WHERE id=?').run(now(), row.id);
   }
   return row;
 }
 
 function rotateApiRefresh(refreshToken) {
   if (typeof refreshToken !== 'string' || refreshToken.length < 16) return null;
-  const row = db.prepare('SELECT * FROM api_tokens WHERE refresh_hash=?').get(hashToken(refreshToken));
+  const row = stmt('SELECT * FROM api_tokens WHERE refresh_hash=?').get(hashToken(refreshToken));
   if (!row || row.revoked_at) return null;
   if (Date.parse(row.refresh_expires_at) <= Date.now()) return null;
   db.exec('BEGIN');
   try {
-    db.prepare(`UPDATE api_tokens SET refresh_hash=?, refresh_expires_at=? WHERE id=?`)
+    stmt(`UPDATE api_tokens SET refresh_hash=?, refresh_expires_at=? WHERE id=?`)
       .run(hashToken(crypto.randomUUID()), now(), row.id);
     const issued = issueApiTokens(row.user_id, row.role);
     db.exec('COMMIT');
@@ -587,12 +624,12 @@ function rotateApiRefresh(refreshToken) {
 
 function revokeApiToken(token) {
   if (typeof token !== 'string' || !token) return 0;
-  return db.prepare('UPDATE api_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL')
+  return stmt('UPDATE api_tokens SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL')
     .run(now(), hashToken(token)).changes;
 }
 
 function revokeApiTokenById(id) {
-  return db.prepare('UPDATE api_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(now(), String(id)).changes;
+  return stmt('UPDATE api_tokens SET revoked_at=? WHERE id=? AND revoked_at IS NULL').run(now(), String(id)).changes;
 }
 
 function purgeApiTokens() {
@@ -602,61 +639,61 @@ function purgeApiTokens() {
   )`;
   let removed;
   do {
-    removed = db.prepare(sql).run(t, t).changes;
+    removed = stmt(sql).run(t, t).changes;
   } while (removed === 500);
 }
 
 function addResearchRun(r) {
-  return db.prepare(`INSERT INTO research_runs (ts, branch, target, kind, status, hypothesis, verdict, detail, actor)
+  return stmt(`INSERT INTO research_runs (ts, branch, target, kind, status, hypothesis, verdict, detail, actor)
     VALUES (?,?,?,?,?,?,?,?,?)`).run(now(), String(r.branch || 't15kn'), String(r.target || ''),
     String(r.kind || 'probe'), String(r.status || 'UNKNOWN'), String(r.hypothesis || ''),
     String(r.verdict || 'unverified'), String(r.detail || ''), String(r.actor || 'system')).lastInsertRowid;
 }
 function listResearchRuns(limit = 100) {
-  return db.prepare('SELECT * FROM research_runs ORDER BY id DESC LIMIT ?').all(limit);
+  return stmt('SELECT * FROM research_runs ORDER BY id DESC LIMIT ?').all(limit);
 }
 function addCarrierReport(r) {
-  return db.prepare(`INSERT INTO carrier_reports (ts, user_id, period_start, period_end, carrier_used_bytes, server_used_bytes, delta_bytes, note, actor)
+  return stmt(`INSERT INTO carrier_reports (ts, user_id, period_start, period_end, carrier_used_bytes, server_used_bytes, delta_bytes, note, actor)
     VALUES (?,?,?,?,?,?,?,?,?)`).run(now(), Number(r.user_id), String(r.period_start), String(r.period_end),
     Number(r.carrier_used_bytes), Number(r.server_used_bytes), Number(r.delta_bytes), String(r.note || ''), String(r.actor || 'admin')).lastInsertRowid;
 }
 function listCarrierReports(userId = null, limit = 50) {
   if (userId === null) {
-    return db.prepare(`SELECT c.*, u.username FROM carrier_reports c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC LIMIT ?`).all(limit);
+    return stmt(`SELECT c.*, u.username FROM carrier_reports c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC LIMIT ?`).all(limit);
   }
-  return db.prepare('SELECT * FROM carrier_reports WHERE user_id=? ORDER BY id DESC LIMIT ?').all(Number(userId), limit);
+  return stmt('SELECT * FROM carrier_reports WHERE user_id=? ORDER BY id DESC LIMIT ?').all(Number(userId), limit);
 }
 
 function openSession(userId, role) {
   const id = crypto.randomBytes(32).toString('base64url');
   const csrf = crypto.randomBytes(24).toString('base64url');
   const expiresAt = new Date(Date.now() + (role === 'admin' ? 2 * 3600e3 : 12 * 3600e3)).toISOString();
-  db.prepare('INSERT INTO sessions (id, user_id, role, csrf, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+  stmt('INSERT INTO sessions (id, user_id, role, csrf, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
     .run(id, userId, role, csrf, expiresAt, now());
   return { id, csrf, expiresAt };
 }
 function getSession(id) {
-  const s = db.prepare('SELECT * FROM sessions WHERE id=?').get(id);
+  const s = stmt('SELECT * FROM sessions WHERE id=?').get(id);
   if (!s) return null;
-  if (Date.parse(s.expires_at) <= Date.now()) { db.prepare('DELETE FROM sessions WHERE id=?').run(id); return null; }
+  if (Date.parse(s.expires_at) <= Date.now()) { stmt('DELETE FROM sessions WHERE id=?').run(id); return null; }
   return s;
 }
-function deleteSession(id) { db.prepare('DELETE FROM sessions WHERE id=?').run(id); }
-function purgeSessions() { db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now()); }
+function deleteSession(id) { stmt('DELETE FROM sessions WHERE id=?').run(id); }
+function purgeSessions() { stmt('DELETE FROM sessions WHERE expires_at < ?').run(now()); }
 
 function addMetric(m) {
-  db.prepare('INSERT INTO server_metrics (ts, cpu_pct, ram_used_kb, ram_total_kb, net_rx_bytes, net_tx_bytes, active_vpn, api_latency_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  stmt('INSERT INTO server_metrics (ts, cpu_pct, ram_used_kb, ram_total_kb, net_rx_bytes, net_tx_bytes, active_vpn, api_latency_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(now(), m.cpu_pct, m.ram_used_kb, m.ram_total_kb, m.net_rx_bytes, m.net_tx_bytes, m.active_vpn, m.api_latency_ms);
 }
 function metrics(limit = 60) {
-  return db.prepare('SELECT * FROM server_metrics ORDER BY id DESC LIMIT ?').all(limit);
+  return stmt('SELECT * FROM server_metrics ORDER BY id DESC LIMIT ?').all(limit);
 }
 
 function getExperimentalClient(userId) {
-  return db.prepare('SELECT * FROM experimental_clients WHERE user_id=?').get(Number(userId));
+  return stmt('SELECT * FROM experimental_clients WHERE user_id=?').get(Number(userId));
 }
 function createExperimentalClient(userId, uuid) {
-  db.prepare('INSERT INTO experimental_clients (user_id, uuid, created_at) VALUES (?, ?, ?)').run(Number(userId), uuid, now());
+  stmt('INSERT INTO experimental_clients (user_id, uuid, created_at) VALUES (?, ?, ?)').run(Number(userId), uuid, now());
   return getExperimentalClient(userId);
 }
 function getOrCreateExperimentalUuid(userId) {
@@ -694,17 +731,19 @@ function setExperimentalConfig(patch) {
 function getExperimentalEnabled() { return getExperimentalConfig().enabled === true; }
 
 function listExperimentalClients() {
-  return db.prepare(`SELECT u.id, u.username, u.display_name, e.uuid FROM experimental_clients e JOIN users u ON u.id=e.user_id WHERE u.revoked_at IS NULL`).all();
+  return stmt(`SELECT u.id, u.username, u.display_name, e.uuid FROM experimental_clients e JOIN users u ON u.id=e.user_id WHERE u.revoked_at IS NULL`).all();
 }
 
 function activeVpnUsers() {
-  return db.prepare(`SELECT u.id, u.username, u.exhausted, u.enabled, u.quota_bytes, u.used_upload, u.used_download,
-    c.uuid, s.token, s.path FROM users u JOIN vpn_clients c ON c.user_id=u.id JOIN subscriptions s ON s.user_id=u.id
-    WHERE u.revoked_at IS NULL AND u.enabled=1 AND u.exhausted=0`).all();
+  return stmt(`SELECT u.id, u.username, u.exhausted, u.enabled, u.quota_bytes, u.used_upload, u.used_download,
+    u.expires_at, c.uuid, s.token, s.path FROM users u JOIN vpn_clients c ON c.user_id=u.id JOIN subscriptions s ON s.user_id=u.id
+    WHERE u.revoked_at IS NULL AND u.enabled=1 AND u.exhausted=0
+      AND (u.expires_at IS NULL OR u.expires_at > ?)
+      AND (u.quota_bytes=0 OR (u.used_upload+u.used_download) < u.quota_bytes)`).all(now());
 }
 
 function auditLogs(limit = 50) {
-  return db.prepare('SELECT ts, actor, action, target, detail FROM audit_logs ORDER BY id DESC LIMIT ?').all(limit);
+  return stmt('SELECT ts, actor, action, target, detail FROM audit_logs ORDER BY id DESC LIMIT ?').all(limit);
 }
 
 function validDeviceId(id) {
@@ -724,7 +763,7 @@ function normalizeDeviceMeta(meta = {}) {
 function upsertDevice(userId, deviceId, meta = {}, ts = now()) {
   if (!validDeviceId(deviceId)) return null;
   const m = normalizeDeviceMeta(meta);
-  db.prepare(`INSERT INTO devices (id,user_id,name,first_seen,last_seen,platform,kind,agent_hash,client_version)
+  stmt(`INSERT INTO devices (id,user_id,name,first_seen,last_seen,platform,kind,agent_hash,client_version)
     VALUES (?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen, user_id=excluded.user_id,
       name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE devices.name END,
@@ -742,86 +781,96 @@ function registerDevice(userId, deviceId, meta = {}) {
   return d;
 }
 function getDevice(userId, deviceId) {
-  return db.prepare('SELECT * FROM devices WHERE id=? AND user_id=?').get(deviceId, userId);
+  return stmt('SELECT * FROM devices WHERE id=? AND user_id=?').get(deviceId, userId);
 }
 function touchDevice(deviceId, traffic = false, ts = now()) {
   if (!validDeviceId(deviceId)) return;
-  if (traffic) db.prepare('UPDATE devices SET last_seen=?, last_traffic_at=? WHERE id=?').run(ts, ts, deviceId);
-  else db.prepare('UPDATE devices SET last_seen=? WHERE id=?').run(ts, deviceId);
+  if (traffic) stmt('UPDATE devices SET last_seen=?, last_traffic_at=? WHERE id=?').run(ts, ts, deviceId);
+  else stmt('UPDATE devices SET last_seen=? WHERE id=?').run(ts, deviceId);
 }
 function addDeviceTraffic(deviceId, up, down, ts = now()) {
   if (!validDeviceId(deviceId)) return;
-  db.prepare('UPDATE devices SET upload_bytes=upload_bytes+?, download_bytes=download_bytes+?, last_seen=?, last_traffic_at=? WHERE id=?')
+  stmt('UPDATE devices SET upload_bytes=upload_bytes+?, download_bytes=download_bytes+?, last_seen=?, last_traffic_at=? WHERE id=?')
     .run(Math.max(0, up), Math.max(0, down), ts, ts, deviceId);
 }
 function setDeviceName(userId, deviceId, name) {
   const clean = String(name || '').trim().slice(0, 40);
-  return db.prepare('UPDATE devices SET name=? WHERE id=? AND user_id=?').run(clean, deviceId, Number(userId)).changes > 0;
+  return stmt('UPDATE devices SET name=? WHERE id=? AND user_id=?').run(clean, deviceId, Number(userId)).changes > 0;
 }
 const deviceSelect = `d.*,
   (SELECT COUNT(*) FROM connection_sessions s WHERE s.device_id=d.id AND s.ts_end IS NULL) AS open_sessions,
   (SELECT MAX(s.ts_start) FROM connection_sessions s WHERE s.device_id=d.id) AS last_session_start`;
 function listDevices(userId, limit = 50, offset = 0) {
-  return db.prepare(`SELECT ${deviceSelect} FROM devices d WHERE d.user_id=? ORDER BY d.last_seen DESC LIMIT ? OFFSET ?`)
+  return stmt(`SELECT ${deviceSelect} FROM devices d WHERE d.user_id=? ORDER BY d.last_seen DESC LIMIT ? OFFSET ?`)
     .all(Number(userId), limit, offset);
 }
 function adminDevices(limit = 50, offset = 0) {
-  return db.prepare(`SELECT ${deviceSelect}, u.username, u.display_name FROM devices d
+  return stmt(`SELECT ${deviceSelect}, u.username, u.display_name FROM devices d
     JOIN users u ON u.id=d.user_id ORDER BY d.last_seen DESC LIMIT ? OFFSET ?`).all(limit, offset);
 }
 function addSpeedTest(r) {
-  return db.prepare(`INSERT INTO speed_tests (user_id,ts,mode,verified,ping_ms,jitter_ms,packet_loss_pct,
+  return stmt(`INSERT INTO speed_tests (user_id,ts,mode,verified,ping_ms,jitter_ms,packet_loss_pct,
     download_mbps,upload_mbps,bytes_used,duration_s,server) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run(r.user_id, now(), r.mode, r.verified ? 1 : 0, r.ping_ms, r.jitter_ms, r.packet_loss_pct,
       r.download_mbps, r.upload_mbps, r.bytes_used, r.duration_s, r.server).lastInsertRowid;
 }
 function speedTests(userId, limit = 20, offset = 0) {
-  return db.prepare('SELECT * FROM speed_tests WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?')
+  return stmt('SELECT * FROM speed_tests WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?')
     .all(Number(userId), limit, offset);
 }
 function adminSpeedTests(limit = 50) {
-  return db.prepare('SELECT t.*, u.username FROM speed_tests t JOIN users u ON u.id=t.user_id ORDER BY t.id DESC LIMIT ?').all(limit);
+  return stmt('SELECT t.*, u.username FROM speed_tests t JOIN users u ON u.id=t.user_id ORDER BY t.id DESC LIMIT ?').all(limit);
 }
 function purgeSpeedTests(keepPerUser = 100) {
-  db.prepare(`DELETE FROM speed_tests WHERE id IN (
+  stmt(`DELETE FROM speed_tests WHERE id IN (
     SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id DESC) AS rn FROM speed_tests) WHERE rn > ?
   )`).run(keepPerUser);
 }
 function securityEvent(actor, action, target = '', ip = '', detail = '') {
-  db.prepare('INSERT INTO security_events (ts,actor,action,target,ip,detail) VALUES (?,?,?,?,?,?)')
+  stmt('INSERT INTO security_events (ts,actor,action,target,ip,detail) VALUES (?,?,?,?,?,?)')
     .run(now(), String(actor), String(action), String(target), String(ip), String(detail));
 }
 function securityEvents(limit = 100) {
-  return db.prepare('SELECT * FROM security_events ORDER BY id DESC LIMIT ?').all(limit);
+  return stmt('SELECT * FROM security_events ORDER BY id DESC LIMIT ?').all(limit);
 }
 function notify({ userId = 0, role = 'friend', type = 'info', title = '', body = '' }) {
-  return db.prepare('INSERT INTO notifications (user_id,role,ts,type,title,body) VALUES (?,?,?,?,?,?)')
+  return stmt('INSERT INTO notifications (user_id,role,ts,type,title,body) VALUES (?,?,?,?,?,?)')
     .run(Number(userId), String(role), now(), String(type), String(title).slice(0, 120), String(body).slice(0, 300)).lastInsertRowid;
 }
 function notifications(userId, role, limit = 20, offset = 0) {
   const owner = role === 'admin' ? 0 : Number(userId);
-  return db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?')
+  return stmt('SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT ? OFFSET ?')
     .all(owner, limit, offset);
 }
 function unreadCount(userId, role) {
   const owner = role === 'admin' ? 0 : Number(userId);
-  return db.prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL').get(owner).c;
+  return stmt('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND read_at IS NULL').get(owner).c;
 }
 function markNotificationsRead(userId, role, id = null) {
   const owner = role === 'admin' ? 0 : Number(userId);
   if (id !== null && Number.isFinite(Number(id))) {
-    return db.prepare('UPDATE notifications SET read_at=? WHERE id=? AND user_id=?').run(now(), Number(id), owner).changes;
+    return stmt('UPDATE notifications SET read_at=? WHERE id=? AND user_id=?').run(now(), Number(id), owner).changes;
   }
-  return db.prepare('UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL').run(now(), owner).changes;
+  return stmt('UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL').run(now(), owner).changes;
 }
 function purgeNotifications(keepPerUser = 200) {
-  db.prepare(`DELETE FROM notifications WHERE id IN (
+  stmt(`DELETE FROM notifications WHERE id IN (
     SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id DESC) AS rn FROM notifications) WHERE rn > ?
   )`).run(keepPerUser);
 }
 
+function checkIntegrity() {
+  try {
+    const quick = db.prepare('PRAGMA quick_check').get();
+    const fk = db.prepare('PRAGMA foreign_key_check').all();
+    return { ok: String(quick?.quick_check || '').toLowerCase() === 'ok' && fk.length === 0, quick, foreign_key_errors: fk };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 module.exports = {
-  ROOT, DB_PATH, db, now, audit, getSetting, setSetting,
+  ROOT, DB_PATH, db, stmt, now, audit, checkIntegrity, getSetting, setSetting,
   adminExists, createAdmin, seedAdminFromEnv, getAdmin, updateAdminHash,
   friendCount, listUsers, getUser, getUserByUsername, getUserByToken, getVpnClient, getSubscription,
   createFriend, setFriendPassword, changeQuota, setUserState, revokeFriend,

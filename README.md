@@ -2,7 +2,7 @@
 
 Rootless VPN control panel: admin + up to `MAX_USERS` friends, per-user quota from **real VPN traffic**, live data/speed dashboard, Device Activity, real Network Test, and one-tap Shadowrocket import. Node/Fastify + SQLite (`node:sqlite`) + sing-box VLESS-over-WebSocket.
 
-> **Trạng thái quan trọng:** E2E 39/39 PASS, core 22/22, app API 37/37. VLESS TCP thật 8 MiB qua port-mux (local). Endpoint public `vn-hn.cldcode.host:23952` hiện là **deployment khác DB/admin** nên UUID/token local không tồn tại ở đó — Shadowrocket sẽ báo lỗi máy chủ cho tới khi deploy đúng account lên host public. Cloudflare HTTPS trả 404 và forwarder chặn WebSocket. Xem `CONNECTIVITY_AUDIT.md`.
+> **Trạng thái:** E2E 39/39, core 22/22, app API 37/37, TLS/WSS 25/25 — tất cả PASS local. Port-mux hỗ trợ HTTPS/WSS với chứng chỉ thật (TLS 1.3, SNI verified) hoặc VLESS TCP rõ ràng khi không có chứng chỉ. Đã truyền thật 8 MiB TCP và 8 MiB VLESS-over-WSS + UDP qua tunnel local; benchmark ghi trong `reports/runtime/`. Không có domain/chứng chỉ production hay thiết bị client ngoài trong workspace này — xem `DEPLOYMENT.md` và `TLS.md`.
 
 ## Yêu cầu
 
@@ -17,11 +17,14 @@ Sao chép `.env.example` → `.env` (hoặc `config/env`); biến môi trường
 | Biến | Ý nghĩa |
 |---|---|
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Admin được seed vào SQLite lúc start (chỉ lưu bcrypt hash) |
-| `SERVER_HOST` / `SERVER_PORT` | Public VLESS host / port bind nội bộ |
+| `SERVER_HOST` / `SERVER_PORT` | Public host / single public port (mux) |
+| `TIKTUNNEL_PUBLIC_TRANSPORT` | `auto` (WSS khi có cert hợp lệ, ngược lại TCP), `ws`, hoặc `tcp` |
+| `TIKTUNNEL_TLS_CERT` / `TIKTUNNEL_TLS_KEY` | Đường dẫn PEM cho chứng chỉ và khóa thật |
+| `TIKTUNNEL_TLS_HOSTNAME` / `TIKTUNNEL_TLS_HOSTNAMES` | SNI được phép; khớp SAN, không có fallback dùng cert sai |
 | `MAX_USERS` | Số friend tối đa (mặc định 3, admin không tính) |
 | `TIKTUNNEL_NO_WATCHDOG` | `1` để tắt watchdog |
 
-`config/control.json`: `app_port`, `singbox_ws_port`, `ws_path`, `public_https_host`, `vpn_mode`, `quota_check_ms`, `probe_endpoints`.
+`config/control.json`: `app_port`, `app_internal_port`, `singbox_ws_port`, `vless_tcp_port`, `ws_path`, `public_transport`, `public_https_host`, `tls_*`, `ws_*`, `mux_*`, `quota_check_ms`, `probe_endpoints`. Xem `CONFIGURATION.md`, `TLS.md`, `WEBSOCKET.md`.
 
 Không có màn hình setup lần đầu; đăng nhập bằng credentials trong `.env`.
 
@@ -34,16 +37,16 @@ bash scripts/health-check.sh
 bash scripts/stop.sh
 ```
 
-Startup command cho Pterodactyl/Cloudcode xem `INSTALL.md`.
+Startup command và port layout xem `DEPLOYMENT.md`; ghi chú cũ về Cloudcode xem `INSTALL.md`.
 
 ## Tính năng chính
 
 - **Notifications:** bell trên header với badge chưa đọc, dropdown và "Đã đọc tất cả" (sự kiện quota/password/device/account).
 - **Admin:** Overview, User Management, Quota, Device Activity, Server Monitoring, Network Performance, Security Events, Settings.
 - **Friend:** Overview (GB + tốc độ live), Data Usage, Network Test (gauge + ping/jitter/loss/down/up), Active Devices, Shadowrocket import, Account Settings.
-- **Shadowrocket:** VLESS TCP trên port public 23952 (forwarder chặn WS); `GET /api/friend/import` xác thực session + quota + sing-box, trả `shadowrocket://add/<vless-uri>` và `sub://<base64(sub-url)>#remark`; copy/file/subscription làm fallback. Giữ bước xác nhận trong app.
-- **Network Diagnostics:** 10 hạng mục thật (DNS/TCP/TLS/TikTok CDN/WS/VLESS/Auth/Subscription/Server/Client) với trạng thái, thời gian, nguyên nhân và cách sửa; `UNKNOWN` khi không thể kiểm chứng.
-- **Port mux:** `control/port-mux.js` chia HTTP (dashboard/API) và VLESS TCP trên cùng port public, đồng thời ghi lưu lượng thật theo UUID vào DB.
+- **Shadowrocket:** VLESS-over-WSS (`type=ws`, `security=tls`) khi có cert hợp lệ, hoặc VLESS TCP rõ ràng khi TLS tắt; `GET /api/friend/import` xác thực session + quota + sing-box, trả `shadowrocket://add/<vless-uri>` và `sub://<base64(sub-url)>#remark`; copy/file/subscription làm fallback. Giữ bước xác nhận trong app.
+- **Network Diagnostics:** 10 hạng mục thật theo transport hiện tại, không còn giả định reverse proxy của bên thứ ba; TLS được kiểm tra với xác thực chứng chỉ.
+- **Port mux:** `control/port-mux.js` nhận TLS/HTTP/WS/VLESS trên một port public, validate SNI, chuyển tiếp tới Fastify hoặc sing-box và ghi lưu lượng thật theo UUID.
 - **Devices:** định danh bằng `<subscription-token>.<device-id>` trong WS path; web đăng ký `platform/kind/agent_hash` (không lưu UA thô), Active/Idle/Offline/Unknown tính từ traffic thật.
 - **Speed test:** 10 ping bỏ mẫu lạnh, jitter theo mẫu liên tiếp, 5 chunk đo sau chunk khởi động lấy median, đối chiếu `X-Payload-Bytes`; ≤8 MB/lần tải, ≤2 MB/lần gửi, lịch sử tối đa 100 bản ghi/user.
 - **tiktokv.com:** probe thật DNS/TCP/TLS/HTTP trong Diagnostics và trang kiểm tra gói cước (`npm run test:tiktok`).
@@ -67,12 +70,11 @@ npm test                              # E2E 39 checks
 npm run test:core                     # 22 checks: full-tunnel profile, usage, research, compression
 npm run test:app                      # 37 checks: bearer/refresh + /api/vpn/* metrics thật
 npm run test:all                      # chạy cả ba suite
-npm run test:tiktok                   # probe thật DNS/TCP/TLS/HTTP tới tiktokv.com
-node tests/device-activity-test.js    # Active → Idle → Offline (~70s)
-node tests/network-benchmark.js       # benchmark thật, ghi reports/runtime/
-npm audit --audit-level=low           # 0 vulnerabilities
+node tests/tls-ws-test.js             # 25 checks TLS/WSS/VLESS/UDP (cần stack TLS test)
+bash scripts/benchmark.sh             # benchmark thật TCP, hoặc TLS/WSS nếu stack TLS đang chạy
+npm audit --audit-level=low
 ```
 
 ## Tài liệu
 
-`APP_API.md` (hợp đồng API cho app iOS), `deploy/README.md` (lõi VPN ShadowTLS/Reality + script triển khai), `CONNECTIVITY_AUDIT.md` (báo cáo điều tra lỗi kết nối), `CHANGELOG.md`, `ARCHITECTURE.md`, `SECURITY_AUDIT.md`, `SHADOWROCKET_IMPORT.md`, `NETWORK_TEST.md`, `DEVICE_ACTIVITY.md`, `PERFORMANCE_REPORT.md`, `UI_UX_REPORT.md`, `API.md`, `DATABASE.md`, `INSTALL.md`, `TROUBLESHOOTING.md`, `reports/*`.
+`APP_API.md`, `API.md`, `DATABASE.md`, `ARCHITECTURE.md`, `TLS.md`, `WEBSOCKET.md`, `DEPLOYMENT.md`, `CONFIGURATION.md`, `SECURITY.md`, `PERFORMANCE.md`, `CHANGELOG.md`, `CONNECTIVITY_AUDIT.md` (lịch sử), `reports/runtime/*`.

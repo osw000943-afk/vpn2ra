@@ -7,8 +7,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
 const cdb = require('../control/db');
-const cfg = require('../config/control.json');
 const envcfg = require('../config/runtime');
+const cfg = envcfg.control;
 const { ROOT } = cdb;
 const RUNTIME = path.join(ROOT, 'tests', 'runtime');
 fs.mkdirSync(RUNTIME, { recursive: true });
@@ -101,7 +101,7 @@ async function main() {
   check('Shadowrocket import links issued', imp.status === 200 && imp.data.ready &&
     String(imp.data.links.node).startsWith('shadowrocket://add/vless://') &&
     String(imp.data.links.subscription).startsWith('sub://') &&
-    impUri.hostname === cfg.public_tcp_host && impUri.port === String(cfg.app_port));
+    impUri.hostname === cfg.public_tcp_host && impUri.port === String(cfg.public_tcp_port));
   const ping = await api('/api/net/ping', { cookie: f1.cookie });
   const dl = await fetch(BASE + '/api/net/download?bytes=262144', { headers: { cookie: f1.cookie } });
   const dlBuf = Buffer.from(await dl.arrayBuffer());
@@ -131,9 +131,14 @@ async function main() {
   f1.cookie = rot.cookie;
 
   const parsed = new URL(fvpn.data.uri);
-  check('VLESS URI uses verified public TCP endpoint', parsed.hostname === cfg.public_tcp_host && parsed.port === String(cfg.app_port), `${parsed.hostname}:${parsed.port}`);
-  check('VLESS URI uses TCP transport without TLS on public port',
-    parsed.searchParams.get('type') === 'tcp' && parsed.searchParams.get('security') === 'none');
+  check('VLESS URI uses verified public TCP endpoint', parsed.hostname === cfg.public_tcp_host && parsed.port === String(cfg.public_tcp_port), `${parsed.hostname}:${parsed.port}`);
+  if (cfg.public_transport === 'tcp') {
+    check('VLESS URI uses TCP transport without TLS on public port',
+      parsed.searchParams.get('type') === 'tcp' && parsed.searchParams.get('security') === 'none');
+  } else {
+    check('VLESS URI uses WebSocket transport with TLS',
+      parsed.searchParams.get('type') === 'ws' && parsed.searchParams.get('security') === 'tls');
+  }
 
   const blobOut = fs.openSync(path.join(RUNTIME, 'control-blob.log'), 'a');
   const blob = spawn('python3', [path.join(ROOT, 'tests', 'blob-server.py')], { cwd: ROOT, detached: true, stdio: ['ignore', blobOut, blobOut] });

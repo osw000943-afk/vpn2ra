@@ -122,7 +122,7 @@
   {
     "name": "VLESS URI uses verified public TCP endpoint",
     "status": "PASS",
-    "detail": "vn-hn.cldcode.host:23952"
+    "detail": "localhost:23952"
   },
   {
     "name": "VLESS URI uses TCP transport without TLS on public port",
@@ -137,7 +137,7 @@
   {
     "name": "traffic recorded from sing-box path",
     "status": "PASS",
-    "detail": "delta=8388853B"
+    "detail": "delta=8388854B"
   },
   {
     "name": "quota exhaustion enforced",

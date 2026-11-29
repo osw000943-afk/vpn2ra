@@ -1,0 +1,93 @@
+{
+  "measured_at": "2026-11-29T03:33:47.423Z",
+  "note": "Local WSS/TLS measurements with a TEST certificate. Not a public-network client result.",
+  "api_rtt_ms": {
+    "median": 0.92,
+    "samples": [
+      2.24,
+      1.37,
+      1.59,
+      2.04,
+      1.85,
+      1.46,
+      1.49,
+      1.59,
+      0.98,
+      0.81,
+      0.81,
+      0.84,
+      0.75,
+      0.89,
+      0.92,
+      0.81,
+      0.71,
+      0.75,
+      0.73,
+      0.74
+    ]
+  },
+  "tls_handshake_ms": {
+    "median": 3.76,
+    "samples": [
+      3.61,
+      4.17,
+      3.35,
+      3.65,
+      3.83,
+      3.61,
+      4.88,
+      4.33,
+      3.76,
+      3.72
+    ]
+  },
+  "wss_handshake_ms": {
+    "median": 9.48,
+    "samples": [
+      11.99,
+      10.2,
+      6.31,
+      7.13,
+      13.34,
+      9.48,
+      9.3,
+      9.52,
+      8.42,
+      9.43
+    ]
+  },
+  "tunnel_download_mbps": {
+    "median": 777.15,
+    "samples": [
+      {
+        "ok": true,
+        "mbps": 750.41,
+        "time_s": 0.08943
+      },
+      {
+        "ok": true,
+        "mbps": 924.96,
+        "time_s": 0.072553
+      },
+      {
+        "ok": true,
+        "mbps": 632.78,
+        "time_s": 0.106054
+      },
+      {
+        "ok": true,
+        "mbps": 777.15,
+        "time_s": 0.086353
+      }
+    ]
+  },
+  "host": {
+    "app_cpu_pct": 47.39,
+    "ram_used_kb": 2858548,
+    "cpu_pids": [
+      27806,
+      27770
+    ],
+    "note": "app_cpu_pct covers API, mux and server sing-box only; excludes curl/python test harness"
+  }
+}

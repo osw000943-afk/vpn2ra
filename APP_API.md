@@ -4,7 +4,7 @@ Tài liệu này là hợp đồng giữa control server (`tiktunnel-control`) v
 
 ## 1. Endpoint & bảo mật
 
-- Base: `http://vn-hn.cldcode.host:23952` (hiện tại là HTTP thường, **không có TLS**). Không log token lên device/log. Nên đặt reverse proxy TLS trước public port trong production.
+- Base: public mux endpoint từ `GET /api` (`public_endpoint`): `https://<host>:<port>` khi TLS bật, `http://<host>:<port>` khi TLS tắt. Không log token lên device/log.
 - Auth: `Authorization: Bearer <access_token>` (khuyến nghị) hoặc cookie `tiktunnel_session` + `x-csrf-token` (tương thích web cũ).
 - Khi dùng Bearer: **không cần CSRF**. Server lưu `sha256(token)`, không lưu token plaintext.
 - Mọi response `/api/*` đều có `Cache-Control: no-store`. JSON ≥ 2KB được nén `br`/`gzip` nếu client gửi `Accept-Encoding`.
@@ -12,8 +12,8 @@ Tài liệu này là hợp đồng giữa control server (`tiktunnel-control`) v
 Khám phá nhanh:
 
 ```
-GET /health          -> { ok, service, api_version:1, mode, web_enabled, uptime_s }
-GET /api             -> { ok, api_version:1, auth:["bearer","cookie"], transport, web_enabled, endpoints{...} }
+GET /health          -> { ok, service, api_version:2, mode, transport, tls, web_enabled, uptime_s }
+GET /api             -> { ok, api_version:2, auth:["bearer","cookie"], transport, tls, public_endpoint, web_enabled, endpoints{...} }
 ```
 
 ## 2. Đăng nhập / token
@@ -72,12 +72,12 @@ Trả cấu hình để app tạo NetworkExtension. Ví dụ rút gọn:
   "server_ready": true,
   "account_ready": true,
   "config_ready": true,
-  "uri": "vless://<uuid>@vn-hn.cldcode.host:23952?encryption=none&type=tcp&security=none#Friend%201",
+  "uri": "vless://<uuid>@<host>:<port>?encryption=none&type=ws&path=%2Fvpn%2F<token>&host=<sni>&security=tls&sni=<sni>&alpn=http%2F1.1#Friend%201",
   "subscription_url": "/api/sub/<token>",
   "experimental_uri": null,
   "config": {
-    "uuid": "<uuid>", "address": "vn-hn.cldcode.host", "port": 23952,
-    "network": "tcp", "security": "none", "sni": "", "host": "", "path": "", "flow": "",
+    "uuid": "<uuid>", "address": "<host>", "port": 23952,
+    "network": "ws", "security": "tls", "sni": "<sni>", "host": "<sni>", "path": "/vpn/<token>", "flow": "",
     "name": "Friend 1", "mtu": 1400
   },
   "full_tunnel": { "inbounds": [...], "outbounds": [...], "route": {...}, "dns": {...} },
@@ -98,7 +98,7 @@ Trả cấu hình để app tạo NetworkExtension. Ví dụ rút gọn:
   "server_ready": true, "account_ready": true, "config_ready": true,
   "tunnel_active": false, "last_traffic_at": null, "transport_observed": null,
   "used_bytes": 0, "remaining_bytes": 1073741824,
-  "mode": "tcp", "public_endpoint": "vn-hn.cldcode.host:23952",
+  "mode": "ws", "public_endpoint": "<host>:<port>",
   "server_time": "2026-11-28T..."
 }
 ```

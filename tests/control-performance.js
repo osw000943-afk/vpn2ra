@@ -5,7 +5,7 @@ const path = require('node:path');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
 const cdb = require('../control/db');
-const cfg = require('../config/control.json');
+const cfg = require('../config/runtime').control;
 const { ROOT } = cdb;
 const RUNTIME = path.join(ROOT, 'tests', 'runtime');
 fs.mkdirSync(RUNTIME, { recursive: true });
@@ -40,9 +40,9 @@ async function main() {
   const apiPid = Number(fs.readFileSync(path.join(ROOT, 'logs', 'api.pid'), 'utf8').trim());
   out.results.idle = { singbox_rss_kb: rss(sbPid), api_rss_kb: rss(apiPid) };
 
-  out.results.dns = await new Promise((r) => require('node:dns').lookup('vn-hn.cldcode.host', (e, a) => r(e ? null : a)));
-  out.results.external_tcp_23952 = await tcp('vn-hn.cldcode.host', 23952);
-  out.results.https_subdomain_443 = await tcp(cfg.public_https_host, 443);
+  out.results.dns = await new Promise((r) => require('node:dns').lookup(cfg.public_tcp_host, (e, a) => r(e ? null : a)));
+  out.results.public_tcp = await tcp(cfg.public_tcp_host, cfg.public_tcp_port);
+  out.results.public_https = await tcp(cfg.public_https_host, cfg.public_https_port);
   out.results.probes = {};
   for (const e of cfg.probe_endpoints) {
     const [h, p] = e.split(':');
@@ -61,7 +61,8 @@ async function main() {
       log: { level: 'error', output: path.join(RUNTIME, `perf-client-${i}.log`) },
       inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18800 + i }],
       outbounds: [{ type: 'vless', tag: 'p', server: '127.0.0.1', server_port: cfg.app_port, uuid: cdb.getVpnClient(u.id).uuid,
-        transport: { type: 'ws', path: s.path } }],
+        transport: { type: 'ws', path: s.path, headers: cfg.tls_hostname ? { Host: cfg.tls_hostname } : {} },
+        ...(cfg.tls_enabled ? { tls: { enabled: true, server_name: cfg.tls_hostname, certificate_path: process.env.TIKTUNNEL_TEST_CA || 'tests/runtime/tls/ca.pem' } } : {}) }],
       route: { rules: [], final: 'p' }
     }), { mode: 0o600 });
     const so = fs.openSync(path.join(RUNTIME, `perf-client-${i}-stdout.log`), 'a');

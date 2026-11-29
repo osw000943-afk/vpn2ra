@@ -1,10 +1,22 @@
 # API.md
 
-Base URL: cùng origin với web panel. Public `http://vn-hn.cldcode.host:23952` đi qua `control/port-mux.js` → Fastify nội bộ `127.0.0.1:23950`. Cloudflare HTTPS subdomain hiện trả 404 cho `/api` và `/vpn` (xem `CONNECTIVITY_AUDIT.md`).
+Base URL: single public mux endpoint, `https://<host>:<port>` when TLS is enabled or `http://<host>:<port>` otherwise. `control/port-mux.js` forwards API/web to Fastify on `127.0.0.1:23950` and VLESS to sing-box on loopback. See `TLS.md`, `WEBSOCKET.md` and `DEPLOYMENT.md`.
 
 > App iOS dùng hợp đồng riêng tại `APP_API.md`: Bearer token (`POST /api/tikfl/login`, `POST /api/auth/refresh`) và `GET /api/vpn/config|status|metrics`. Cookie bên dưới vẫn tương thích.
 
 Auth: session cookie `tiktunnel_session` (HttpOnly) hoặc `Authorization: Bearer <token>` (Bearer không cần CSRF). All mutating admin requests also require header `x-csrf-token` with the value returned by login. Friend endpoints require a friend session.
+
+## Transport & TLS
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `GET /health` | none | `ok`, `mode`, `transport`, `tls`, `ws_enabled`, `db_ok`, `sing_box` |
+| `GET /api` | none | discovery: `transport`, `tls`, `public_endpoint`, `ws_path`, `api_version` |
+| `GET /api/transport` | none | public transport/TLS config (no secrets), certificate validity and SNI |
+| `GET /api/admin/connections` | admin | active WS pairs, traffic and close reasons |
+| `GET /api/admin/tls` | admin | certificate subject/issuer/SAN, validity, fingerprint, reload errors |
+| `GET /api/admin/health` | admin | DB integrity, WS limits, TLS state |
+| `GET /api/admin/metrics` | admin | live traffic, WebSocket and host metrics |
 
 ## Authentication
 

@@ -57,9 +57,13 @@ function vlessHeader(uuid, port = 443, host = '1.1.1.1') {
   return Buffer.concat([Buffer.from([0]), u, Buffer.from([0, 1]),
     Buffer.from([(port >> 8) & 255, port & 255]), Buffer.from([1]), Buffer.from(addr)]);
 }
-function vlessAuthProbe(port, uuid, timeout = 2500) {
+function vlessAuthProbe(port, uuid, { host = '127.0.0.1', tls: useTls = false, servername = '', timeout = 2500 } = {}) {
   return new Promise((resolve) => {
-    const s = net.connect(port, '127.0.0.1');
+    const raw = net.connect(port, host);
+    let s = raw;
+    if (useTls) {
+      s = tls.connect({ socket: raw, servername, rejectUnauthorized: true });
+    }
     let opened = false;
     let settled = false;
     const timer = setTimeout(() => finish(opened, opened ? 'connection_stayed_open' : 'no_connect'), timeout);
@@ -71,7 +75,8 @@ function vlessAuthProbe(port, uuid, timeout = 2500) {
       resolve({ ok, detail });
     };
     s.setTimeout(timeout);
-    s.once('connect', () => { opened = true; s.write(vlessHeader(uuid)); });
+    const send = () => { opened = true; s.write(vlessHeader(uuid)); };
+    if (useTls) s.once('secureConnect', send); else s.once('connect', send);
     s.once('data', () => finish(false, 'unexpected_response_bytes'));
     s.once('close', () => finish(false, opened ? 'closed_after_handshake' : 'cannot_connect'));
     s.once('error', (e) => finish(false, e.message));
@@ -83,7 +88,7 @@ function tlsProbe(host, port, servername) {
     const t0 = Date.now();
     socket.setTimeout(3500);
     const finish = (err, value) => { socket.destroy(); err ? reject(err) : resolve(value); };
-    const tlsSocket = tls.connect({ socket, servername, rejectUnauthorized: false }, () => {
+    const tlsSocket = tls.connect({ socket, servername, rejectUnauthorized: true }, () => {
       const cert = tlsSocket.getPeerCertificate();
       finish(null, { ms: Date.now() - t0, subject: cert.subject?.CN || '', issuer: cert.issuer?.O || '',
         valid_from: cert.valid_from, valid_to: cert.valid_to, authorized: tlsSocket.authorized, protocol: tlsSocket.getProtocol() });
@@ -137,11 +142,55 @@ function httpTlsProbe(host, port = 443, requestPath = '/', timeout = 5000) {
   });
 }
 
+function wsUpgradeProbe(host, port, requestPath, { tls: useTls = false, servername = host, timeout = 5000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const t0 = Date.now();
+    const raw = net.connect(port, host);
+    let socket = raw;
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { socket.destroy(); } catch {}
+      try { raw.destroy(); } catch {}
+      err ? reject(err) : resolve(value);
+    };
+    const timer = setTimeout(() => finish(new Error('ws_timeout')), timeout);
+    raw.setTimeout(timeout);
+    raw.once('timeout', () => finish(new Error('tcp_timeout')));
+    raw.once('error', finish);
+    const send = () => {
+      const key = crypto.randomBytes(16).toString('base64');
+      socket.write(`GET ${requestPath} HTTP/1.1\r\nHost: ${host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+      let buf = '';
+      socket.on('data', (d) => {
+        buf += d.toString('latin1');
+        if (buf.includes('\r\n\r\n')) {
+          const m = buf.match(/^HTTP\/\d(?:\.\d)?\s+(\d{3})/);
+          finish(null, { status: m ? Number(m[1]) : 0, ms: Date.now() - t0, authorized: useTls ? socket.authorized : null, protocol: useTls ? socket.getProtocol() : null });
+        }
+      });
+    };
+    if (useTls) {
+      socket = tls.connect({ socket: raw, servername, rejectUnauthorized: true }, send);
+      socket.setTimeout(timeout);
+      socket.once('timeout', () => finish(new Error('tls_timeout')));
+      socket.once('error', finish);
+    } else {
+      raw.once('connect', send);
+    }
+  });
+}
+
 async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
   const out = [];
-  const host = control.publicTcpHost;
-  const port = control.publicTcpPort;
-  const httpsHost = control.public_https_host;
+  const wsMode = control.publicTransport === 'ws';
+  const host = wsMode ? (control.public_https_host || control.tls_hostname) : control.publicTcpHost;
+  const port = wsMode ? Number(control.public_https_port || control.app_port) : Number(control.publicTcpPort || control.app_port);
+  const useTls = wsMode && control.tls_enabled === true;
+  const sni = control.tls_hostname || host;
+  const httpsHost = host;
   const sub = user ? cdb.getSubscription(user.id) : null;
   const vpn = user ? cdb.getVpnClient(user.id) : null;
   const token = sub?.token || '';
@@ -164,14 +213,19 @@ async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
   }
 
   t = Date.now();
-  try {
-    const r = await tlsProbe(httpsHost, 443, httpsHost);
-    out.push(item('tls', 'TLS Handshake', 'WARNING',
-      `${httpsHost}:443 ${r.protocol} CN=${r.subject} expires=${r.valid_to} authorized=${r.authorized}`,
-      'Chứng chỉ hợp lệ nhưng HTTPS host trả 404 cho /api và /vpn; VLESS hiện dùng TCP port ' + port + ' (security=none, không TLS)',
-      'Cấu hình reverse proxy chuyển /api và /vpn tới app, hoặc dùng TLS trên endpoint TCP có chứng chỉ riêng', Date.now() - t));
-  } catch (e) {
-    out.push(item('tls', 'TLS Handshake', 'FAIL', `${httpsHost}:443 ${e.message}`, 'Không bắt tay TLS được với HTTPS host', 'Kiểm tra Cloudflare/HTTPS forwarding', Date.now() - t));
+  if (useTls) {
+    try {
+      const r = await tlsProbe(host, port, sni);
+      out.push(item('tls', 'TLS Handshake', r.authorized ? 'PASS' : 'FAIL',
+        `${host}:${port} ${r.protocol} SNI=${sni} CN=${r.subject} expires=${r.valid_to} authorized=${r.authorized}`,
+        r.authorized ? '' : 'Certificate verification failed',
+        r.authorized ? '' : 'Install a valid certificate for this hostname (config/tls/ or TIKTUNNEL_TLS_CERT/KEY)', Date.now() - t));
+    } catch (e) {
+      out.push(item('tls', 'TLS Handshake', 'FAIL', `${host}:${port} ${e.message}`, 'TLS handshake failed', 'Check certificate, SNI and port mux logs', Date.now() - t));
+    }
+  } else {
+    out.push(item('tls', 'TLS Handshake', 'WARNING', 'TLS is not configured; public transport is plain TCP',
+      'No certificate installed', 'Install a valid certificate and set public_transport=ws', Date.now() - t));
   }
 
   t = Date.now();
@@ -190,22 +244,23 @@ async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
   }
 
   t = Date.now();
-  if (token) {
+  if (token && wsMode) {
     try {
-      const payload = `GET /vpn/${token} HTTP/1.1\r\nHost: ${host}:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`;
-      const res = await rawRequest(host, port, payload);
-      const ok = /101 Switching Protocols/.test(res);
+      const r = await wsUpgradeProbe(host, port, `/vpn/${token}`, { tls: useTls, servername: sni });
+      const ok = r.status === 101;
       out.push(item('ws', 'WebSocket Handshake', ok ? 'PASS' : 'FAIL',
-        ok ? '101 Switching Protocols' : (res.trim().slice(0, 120) || 'empty response'),
-        ok ? '' : 'Forwarder của nền tảng không chuyển header Upgrade; kết nối bị đóng trước khi có 101',
-        ok ? '' : 'Không dùng WS trên endpoint này; dùng VLESS TCP qua multiplexer', Date.now() - t));
+        `HTTP ${r.status} in ${r.ms} ms${r.protocol ? ` (${r.protocol})` : ''}`,
+        ok ? '' : 'WebSocket upgrade was not accepted',
+        ok ? '' : 'Check ws_path, token validity, reverse proxy/firewall and port mux logs', Date.now() - t));
     } catch (e) {
       out.push(item('ws', 'WebSocket Handshake', 'FAIL', e.message,
-        'Không nhận được phản hồi cho WS Upgrade trên endpoint public',
-        'Dùng VLESS TCP (public_transport=tcp) thay vì WS', Date.now() - t));
+        'No WebSocket upgrade response from the public endpoint',
+        'Check TLS/SNI, ws_path and port mux logs', Date.now() - t));
     }
+  } else if (token) {
+    out.push(item('ws', 'WebSocket Handshake', 'WARNING', 'Public transport is plain TCP; WebSocket is not the public transport', '', '', Date.now() - t));
   } else {
-    out.push(item('ws', 'WebSocket Handshake', 'UNKNOWN', 'Không có subscription token để kiểm tra', '', '', Date.now() - t));
+    out.push(item('ws', 'WebSocket Handshake', 'UNKNOWN', 'No subscription token available', '', '', Date.now() - t));
   }
 
   t = Date.now();
@@ -213,10 +268,12 @@ async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
     const cfgPath = path.join(cdb.ROOT, 'config', 'sing-box.json');
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     const tcpIn = cfg.inbounds.find((x) => x.tag === 'vless-tcp-in');
+    const wsIn = cfg.inbounds.find((x) => x.tag === 'vless-ws-in');
     const hasUuid = !!tcpIn && tcpIn.users.some((u) => u.uuid === uuid);
-    await tcpConnect('127.0.0.1', control.vless_tcp_port || Number(cfg.inbounds.find((x) => x.tag === 'vless-tcp-in')?.listen_port || 23955));
-    out.push(item('vless_inbound', 'VLESS Inbound', 'PASS',
-      `sing-box TCP inbound listening, user configured=${hasUuid}`, '', '', Date.now() - t));
+    await tcpConnect('127.0.0.1', control.vless_tcp_port || Number(tcpIn?.listen_port || 23955));
+    await tcpConnect('127.0.0.1', control.singbox_ws_port || Number(wsIn?.listen_port || 23954));
+    out.push(item('vless_inbound', 'VLESS Inbound', hasUuid ? 'PASS' : 'FAIL',
+      `sing-box TCP+WS inbounds listening, user configured=${hasUuid}`, '', '', Date.now() - t));
   } catch (e) {
     out.push(item('vless_inbound', 'VLESS Inbound', 'FAIL', e.message,
       'sing-box TCP inbound không chạy hoặc thiếu UUID người dùng', 'Khởi động lại sing-box: bash scripts/restart.sh', Date.now() - t));
@@ -224,8 +281,8 @@ async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
 
   t = Date.now();
   try {
-    const good = await vlessAuthProbe(control.app_port || 23952, uuid);
-    const bad = await vlessAuthProbe(control.app_port || 23952, crypto.randomUUID());
+    const good = await vlessAuthProbe(port, uuid, { host, tls: useTls, servername: sni });
+    const bad = await vlessAuthProbe(port, crypto.randomUUID(), { host, tls: useTls, servername: sni });
     const ok = good.ok && !bad.ok;
     out.push(item('auth', 'Authentication', ok ? 'PASS' : 'FAIL',
       `valid_uuid_stays_open=${good.ok} (${good.detail}), random_uuid_rejected=${!bad.ok} (${bad.detail})`,
@@ -237,7 +294,7 @@ async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
 
   t = Date.now();
   if (token) {
-    const url = `http://${host}:${port}/api/sub/${token}?raw=1`;
+    const url = `${useTls ? 'https' : 'http'}://${host}:${port}/api/sub/${token}?raw=1`;
     try {
       const res = await timed(() => fetch(url, { signal: AbortSignal.timeout(4000) }), 5000);
       const body = await res.text();
@@ -259,9 +316,9 @@ async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
     const res = await timed(() => fetch(internalHealthUrl, { signal: AbortSignal.timeout(3000) }), 4000);
     const j = await res.json();
     const alive = !!j.ok;
-    cdb.listUsers();
-    out.push(item('server_health', 'Server Health', alive ? 'PASS' : 'FAIL',
-      `local health=${res.status}, sqlite=${alive ? 'readable' : 'unknown'}`, '', '', Date.now() - t));
+    const integrity = cdb.checkIntegrity ? cdb.checkIntegrity() : { ok: true };
+    out.push(item('server_health', 'Server Health', alive && integrity.ok ? 'PASS' : 'FAIL',
+      `local health=${res.status}, sqlite_integrity=${integrity.ok}`, '', '', Date.now() - t));
   } catch (e) {
     out.push(item('server_health', 'Server Health', 'FAIL', e.message, 'Control app hoặc DB không phản hồi', 'Xem logs/api.log', Date.now() - t));
   }

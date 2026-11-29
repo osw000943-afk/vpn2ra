@@ -20,13 +20,14 @@ Follow this order; never reapply the same failed fix three times without changin
 | WS proxy drops immediately | subscription token missing/exhausted/revoked or `config/control.json` `vpn_mode` not `ws`; check `/api/friend/vpn` |
 | VLESS client gets EOF | ensure client path equals `/vpn/<token>` from `/api/friend/subscription`; queue buffers were added for upstreamopen races |
 | Quota not enforced yet | worker interval is 10 s; check `audit_logs` for `quota_exhausted`, then re-enable/top up |
-| Public URL returns Cloudflare 404 | Cloudcode tunnel not forwarding `/vpn` or the app port; platform-side fix required |
-| TCP 23952 refused | Cloudcode port mapping not active; no local fix is possible without platform access |
-| Watchdog restart churn | `logs/applying.lock` should suppress checks during config changes; verify lock is removed after a failed apply |
+| TLS handshake fails | check `bash scripts/cert-check.sh`, `TIKTUNNEL_TLS_CERT/KEY`, expiry, key match and SAN coverage of `TIKTUNNEL_TLS_HOSTNAME`. Bad certs stop startup by design |
+| WSS upgrade returns non-101 | verify `/api/transport`, token validity, `ws_path`, SNI/Host header; see `logs/port-mux.log` and `/api/admin/connections` |
+| Public port refused | check provider port mapping/firewall and that `scripts/status.sh` shows mux listening |
+| Watchdog restart churn | `logs/applying.lock` suppresses checks during config changes; verify lock is removed after a failed apply |
 
 ## Limits that cannot be fixed here
 
-- No Cloudcode shell/port mapping control from this workspace.
-- Public TCP/WS path not verified.
+- No public domain, CA-signed production certificate, or provider port-mapping control was available in this workspace.
+- TLS/WSS was validated locally with a TEST ONLY certificate; public TLS and external client path are NOT TESTED.
 - No iOS device for Shadowrocket tests.
-- 30-minute external stability test not run; local smoke only.
+- Long external stability test not run; local smoke only.
