@@ -44,11 +44,13 @@
   "mux_socket_high_water_mark": 65536,
   "cookie_secure": "auto",
   "web_enabled": true,
+  "trust_client_ip_header": false,
   "quota_check_ms": 10000,
   "default_quota_gb": 0,
   "probe_endpoints": ["1.1.1.1:443", "8.8.8.8:443"],
   "tiktok_probe_host": "tiktokv.com",
   "tun_mtu": 1400,
+  "gaming_mtu": 1280,
   "singbox_version": "1.14.5",
   "log_level": "warn"
 }

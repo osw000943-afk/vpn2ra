@@ -345,6 +345,19 @@ function migrate() {
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
+  if (!applied.has(11)) {
+    db.exec('BEGIN');
+    try {
+      const userCols = new Set(stmt('PRAGMA table_info(users)').all().map((r) => r.name));
+      if (!userCols.has('mfa_secret')) db.exec('ALTER TABLE users ADD COLUMN mfa_secret TEXT');
+      if (!userCols.has('mfa_enabled')) db.exec('ALTER TABLE users ADD COLUMN mfa_enabled INTEGER NOT NULL DEFAULT 0');
+      const adminCols = new Set(stmt('PRAGMA table_info(admins)').all().map((r) => r.name));
+      if (!adminCols.has('mfa_secret')) db.exec('ALTER TABLE admins ADD COLUMN mfa_secret TEXT');
+      if (!adminCols.has('mfa_enabled')) db.exec('ALTER TABLE admins ADD COLUMN mfa_enabled INTEGER NOT NULL DEFAULT 0');
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(11, now());
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
   try { db.exec('PRAGMA optimize;'); } catch {}
   return applied;
 }
@@ -715,6 +728,18 @@ function getSession(id) {
 function deleteSession(id) { stmt('DELETE FROM sessions WHERE id=?').run(id); }
 function purgeSessions() { stmt('DELETE FROM sessions WHERE expires_at < ?').run(now()); }
 
+function getMfa(role, id) {
+  const table = role === 'admin' ? 'admins' : 'users';
+  const row = stmt(`SELECT mfa_secret, mfa_enabled FROM ${table} WHERE id=?`).get(Number(id));
+  return { secret: row?.mfa_secret || null, enabled: row?.mfa_enabled === 1 };
+}
+function setMfa(role, id, secret, enabled) {
+  const table = role === 'admin' ? 'admins' : 'users';
+  stmt(`UPDATE ${table} SET mfa_secret=?, mfa_enabled=? WHERE id=?`)
+    .run(secret || null, enabled ? 1 : 0, Number(id));
+  audit(role, enabled ? 'mfa_enabled' : 'mfa_disabled', String(id));
+}
+
 function addMetric(m) {
   stmt('INSERT INTO server_metrics (ts, cpu_pct, ram_used_kb, ram_total_kb, net_rx_bytes, net_tx_bytes, active_vpn, api_latency_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(now(), m.cpu_pct, m.ram_used_kb, m.ram_total_kb, m.net_rx_bytes, m.net_tx_bytes, m.active_vpn, m.api_latency_ms);
@@ -912,7 +937,7 @@ module.exports = {
   recordTraffic, trafficHistory, trafficTotals, trafficSummary, trafficRates, sessionHistory,
   issueApiTokens, findApiToken, rotateApiRefresh, revokeApiToken, revokeApiTokenById, purgeApiTokens,
   addResearchRun, listResearchRuns, addCarrierReport, listCarrierReports,
-  openSession, getSession, deleteSession, purgeSessions,
+  openSession, getSession, deleteSession, purgeSessions, getMfa, setMfa,
   addMetric, metrics, activeVpnUsers, listExperimentalClients, auditLogs,
   validDeviceId, normalizeDeviceMeta, upsertDevice, registerDevice, getDevice, touchDevice, addDeviceTraffic, setDeviceName, listDevices, adminDevices,
   getExperimentalClient, createExperimentalClient, getOrCreateExperimentalUuid, getExperimentalConfig, setExperimentalConfig, getExperimentalEnabled, DEFAULT_EXPERIMENTAL_CONFIG,

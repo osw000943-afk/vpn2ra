@@ -14,7 +14,9 @@
     "test:app": "node tests/app-api-test.js",
     "test:optimization": "node tests/optimization-test.js",
     "test:accounts": "node tests/account-management-test.js",
-    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js && node tests/account-management-test.js"
+    "test:gaming": "node tests/gaming-test.js",
+    "test:security": "node tests/security-test.js",
+    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js && node tests/account-management-test.js && node tests/gaming-test.js && node tests/security-test.js"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",

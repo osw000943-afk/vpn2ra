@@ -127,7 +127,8 @@ const TAB_META = {
   'Network Test': ['⚡', 'Đo tốc độ'], 'Diagnostics': ['◎', 'Chẩn đoán'], 'Devices': ['▣', 'Thiết bị'],
   'Research': ['◐', 'Nghiên cứu'], 'Shadowrocket': ['⇩', 'Shadowrocket'], 'Experimental': ['✦', 'Thử nghiệm'],
   'Settings': ['⚙', 'Cài đặt'], 'Users': ['♙', 'Tài khoản'], 'Quota': ['◫', 'Hạn mức'],
-  'Monitoring': ['▥', 'Giám sát'], 'Network': ['⌁', 'Mạng'], 'Security': ['⛨', 'Bảo mật']
+  'Monitoring': ['▥', 'Giám sát'], 'Network': ['⌁', 'Mạng'], 'Security': ['⛨', 'Bảo mật'],
+  'Gaming': ['◇', 'Gaming']
 };
 function tabLabel(k) { return (TAB_META[k] || ['•', k])[1]; }
 function shell(title) {
@@ -263,10 +264,29 @@ async function authScreen() {
     try {
       const d = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({
         username: document.getElementById('u').value, password: document.getElementById('p').value }) });
+      if (d.mfa_required) return showMfaScreen(d.ticket);
       sessionStorage.setItem('csrf', d.csrf);
       location.href = d.role === 'admin' ? '/admin' : '/friend';
     } catch (err) { toast(err.message); }
   };
+}
+
+function showMfaScreen(ticket) {
+  root.innerHTML = `<div class="center"><span class="brand-mark" style="width:52px;height:52px;font-size:24px">T</span>
+    <h1>Xác thực 2 bước</h1><p class="sub">Nhập mã 6 chữ số từ app xác thực.</p>
+    <div class="card" style="width:100%;max-width:380px"><form id="mf">
+      <label>Mã xác thực</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      <button style="width:100%;margin-top:16px" type="submit">Xác nhận</button>
+      <button type="button" class="ghost" style="width:100%;margin-top:8px" id="mfa-back">Quay lại</button></form></div></div>`;
+  document.getElementById('mf').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const d = await api('/api/auth/mfa', { method: 'POST', body: JSON.stringify({ ticket, code: document.getElementById('code').value.trim() }) });
+      sessionStorage.setItem('csrf', d.csrf);
+      location.href = d.role === 'admin' ? '/admin' : '/friend';
+    } catch (err) { toast(err.message); }
+  };
+  document.getElementById('mfa-back').onclick = () => authScreen();
 }
 
 function gaugeHtml() {
@@ -331,6 +351,44 @@ function streamOrFallback(url, onUpdate, intervalMs = 2000, fallbackUrl = null) 
     es.onerror = () => { setLiveChip(false, 'RETRY'); startPoll(); };
   } catch { startPoll(); }
   return () => { try { es?.close(); } catch {} if (poll) clearInterval(poll); };
+}
+
+function mfaSettingsHtml(enabled) {
+  return `<p class="sub">Bật TOTP (Google Authenticator, 1Password…) để bảo vệ đăng nhập. Mã chỉ dùng một lần, mỗi 30 giây.</p>
+    <div class="row"><button id="mfa-setup" class="ghost">${enabled ? 'Đặt lại secret' : 'Bật 2FA'}</button>
+    ${enabled ? '<button id="mfa-disable" class="danger">Tắt 2FA</button>' : ''}</div>
+    <div id="mfa-out" class="sub" style="margin-top:8px"></div>`;
+}
+function bindMfaSettings() {
+  const setup = document.getElementById('mfa-setup');
+  if (!setup) return;
+  setup.onclick = () => modal('Bật xác thực 2 bước',
+    '<p>Nhập mật khẩu hiện tại để tạo secret mới.</p><label>Mật khẩu</label><input id="mfa-pw" type="password" required>',
+    'Tạo secret', async () => {
+      try {
+        const d = await api('/api/mfa/setup', { method: 'POST', body: JSON.stringify({ password: document.getElementById('mfa-pw').value }) });
+        document.getElementById('mfa-out').innerHTML = `<p class="sub">Quét QR hoặc lưu secret:</p>
+          <p class="mono">${esc(d.otpauth)}</p><p class="sub">Secret: <b>${esc(d.secret)}</b></p>
+          <div class="row" style="margin-top:8px"><input id="mfa-code" placeholder="Mã 6 chữ số" maxlength="6" inputmode="numeric">
+          <button id="mfa-enable">Kích hoạt</button></div>`;
+        document.getElementById('mfa-enable').onclick = async () => {
+          try { await api('/api/mfa/enable', { method: 'POST', body: JSON.stringify({ code: document.getElementById('mfa-code').value.trim() }) });
+            toast('Đã bật 2FA'); setTimeout(() => location.reload(), 300); }
+          catch (e) { toast(e.message); }
+        };
+      } catch (e) { toast(e.message); }
+    });
+  const disable = document.getElementById('mfa-disable');
+  if (disable) disable.onclick = () => modal('Tắt xác thực 2 bước',
+    '<label>Mật khẩu</label><input id="mfa-pw" type="password" required><label>Mã 6 chữ số</label><input id="mfa-code" maxlength="6" inputmode="numeric" required>',
+    'Tắt 2FA', async () => {
+      try {
+        await api('/api/mfa/disable', { method: 'POST', body: JSON.stringify({
+          password: document.getElementById('mfa-pw').value, code: document.getElementById('mfa-code').value.trim() }) });
+        toast('Đã tắt 2FA');
+        setTimeout(() => location.reload(), 300);
+      } catch (e) { toast(e.message); }
+    });
 }
 
 function diagPill(status) {
@@ -664,9 +722,20 @@ async function friendView() {
           try {
             const d = await api('/api/experimental/analyze');
             const rows = (d.results || []).map(c => `<div class="diag-item"><div class="diag-head">${diagPill(c.status)}<b>${esc(c.label)}</b></div><p>${esc(c.detail)}</p></div>`).join('');
+            const idn = d.identity || {};
             box.innerHTML = `<div class="live-grid"><div class="live-item"><span>PASS</span><b>${d.summary?.pass||0}</b></div>
               <div class="live-item"><span>FAIL</span><b>${d.summary?.fail||0}</b></div>
-              <div class="live-item"><span>WARNING</span><b>${d.summary?.warning||0}</b></div></div><div class="diag-list">${rows}</div>`;
+              <div class="live-item"><span>WARNING</span><b>${d.summary?.warning||0}</b></div></div>
+              <div class="card" style="margin-top:12px"><h2>Phân biệt danh tính kết nối</h2>
+                <div class="live-grid six">
+                  <div class="live-item"><span>Server address</span><b style="font-size:12px">${esc(idn.server_address || '—')}</b></div>
+                  <div class="live-item"><span>HTTP Host</span><b style="font-size:12px">${esc(idn.http_host_header || '—')}</b></div>
+                  <div class="live-item"><span>TLS SNI</span><b style="font-size:12px">${esc(idn.tls_sni || '—')}</b></div>
+                  <div class="live-item"><span>WS path</span><b style="font-size:12px">${esc(idn.websocket_path || '—')}</b></div>
+                  <div class="live-item"><span>DNS → IP</span><b style="font-size:12px">${esc(idn.dns_destination || '—')}</b></div>
+                  <div class="live-item"><span>Network</span><b style="font-size:12px">${esc(idn.network || '—')}</b></div>
+                </div><p class="sub">${esc(d.policy || '')}</p></div>
+              <div class="diag-list">${rows}</div>`;
           } catch (e) { box.innerHTML = errorState(e.message); }
         };
       } };
@@ -714,16 +783,85 @@ async function friendView() {
       } };
   }
 
+  async function gaming() {
+    let p;
+    try { p = await api(`/api/friend/gaming/profile?device=${dev}`); } catch (e) { p = { ok: false, error: e.message }; }
+    const m = p.meta || {};
+    const chartRef = { chart: null };
+    return { html: `<div class="card"><h2>Gaming Profile <span class="pill ok">UDP-first</span></h2>
+      <p class="sub">Cấu hình riêng cho game: UDP xudp, phân giải IPv4 tại thiết bị, MTU thấp và bỏ qua mạng LAN. <b>Không tự hứa giảm ping</b> — hãy đo bằng công cụ bên dưới.</p>
+      <div class="live-grid six">
+        <div class="live-item"><span>MTU</span><b>${esc(m.mtu || '—')}</b></div>
+        <div class="live-item"><span>DNS</span><b style="font-size:12px">${esc((m.dns || '').slice(0, 60))}</b></div>
+        <div class="live-item"><span>UDP</span><b style="font-size:12px">${esc((m.udp || '').slice(0, 60))}</b></div>
+        <div class="live-item"><span>IPv6</span><b style="font-size:12px">${esc(m.ipv6 || '—')}</b></div>
+      </div>
+      ${p.ok ? `<div class="row" style="margin-top:14px"><button id="dl-gaming">Tải gaming profile (.json)</button>
+        <button class="ghost" id="copy-gaming">Copy JSON</button></div>
+        <details class="adv"><summary>Xem cấu hình</summary><p class="mono" id="gaming-json">${esc(JSON.stringify(p.config, null, 2).slice(0, 900))}…</p></details>`
+        : errorState(p.error || 'Không lấy được cấu hình')}
+      <p class="sub warn-note">${esc(m.honesty || '')}</p></div>
+      <div class="card chart-card"><div class="live-head"><h2>Đo ping tới server game</h2><span class="pill" id="game-state">IDLE</span></div>
+      <p class="sub">Nhập host:port công khai của server game. Chỉ cho phép IP/host public — localhost và IP private bị từ chối để tránh quét mạng nội bộ.</p>
+      <div class="row"><div style="flex:2;min-width:180px"><label>Host</label><input id="game-host" placeholder="ví dụ: game.example.com"></div>
+        <div style="flex:1;min-width:90px"><label>Port</label><input id="game-port" type="number" min="1" max="65535" value="443"></div></div>
+      <div class="row" style="margin-top:12px"><button id="game-run">Đo TCP ping</button><button class="ghost" id="game-tfo">Copy profile có TFO</button></div>
+      <div class="live-grid" id="game-summary"></div>
+      <canvas id="game-ping-chart" height="120"></canvas>
+      <p class="sub" id="game-note">Kết quả là TCP connect từ máy chủ tới server game; không phải ICMP từ điện thoại.</p></div>`,
+      after: () => {
+        chartRef.chart = liveChart('game-ping-chart', [{ label: 'Ping ms', color: '#8b5cf6' }]);
+        const json = p.ok ? JSON.stringify(p.config, null, 2) : '';
+        if (p.ok) {
+          document.getElementById('dl-gaming').onclick = () => {
+            const blob = new Blob([json], { type: 'application/json' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob); a.download = 'tiktunnel-gaming.json'; a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+          };
+          document.getElementById('copy-gaming').onclick = () => copy(json);
+        }
+        document.getElementById('game-run').onclick = async () => {
+          const host = document.getElementById('game-host').value.trim();
+          const port = Number(document.getElementById('game-port').value);
+          const state = document.getElementById('game-state');
+          if (!host || !port) { toast('Nhập host và port'); return; }
+          state.textContent = 'MEASURING';
+          try {
+            const d = await api(`/api/friend/game/ping?host=${encodeURIComponent(host)}&port=${port}&samples=6`);
+            state.textContent = 'DONE';
+            document.getElementById('game-summary').innerHTML = `
+              <div class="live-item"><span>Trung bình</span><b>${d.avg_ms ?? '—'} ms</b></div>
+              <div class="live-item"><span>Min / Max</span><b>${d.min_ms ?? '—'} / ${d.max_ms ?? '—'} ms</b></div>
+              <div class="live-item"><span>Jitter</span><b>${d.jitter_ms} ms</b></div>
+              <div class="live-item"><span>Mất gói</span><b>${d.packet_loss_pct}%</b></div>`;
+            document.getElementById('game-note').textContent = `${d.host} → ${d.resolved_ip}:${d.port} · ${d.note}`;
+            if (chartRef.chart) {
+              chartRef.chart.data.labels = [];
+              chartRef.chart.data.datasets[0].data = [];
+              d.samples.forEach((ms, i) => pushLiveChart(chartRef.chart, [ms ?? 0], 20, `#${i + 1}`));
+            }
+          } catch (e) { state.textContent = 'FAILED'; toast(e.message); }
+        };
+        document.getElementById('game-tfo').onclick = () => copy(JSON.stringify(p.ok ? { ...p.config, outbounds: p.config.outbounds.map((o, i) => i === 0 ? { ...o, tcp_fast_open: true } : o) } : {}, null, 2));
+      } };
+  }
+
   async function settings() {
+    const mfaStatus = await api('/api/mfa/status').catch(() => ({ enabled: false }));
     return { html: `<div class="card"><h2>Account Settings</h2>
       <form id="pw-form"><label>Đổi mật khẩu đăng nhập (tối thiểu 8 ký tự)</label>
       <input id="newpw" type="password" minlength="8" required><button style="margin-top:12px" type="submit">Cập nhật</button></form>
       <p class="sub">Device ID của trình duyệt này: <span class="mono">${esc(dev)}</span></p>
       <div class="divider"></div>
+      <h2>Xác thực 2 bước <span class="pill ${mfaStatus.enabled ? 'ok' : 'warn'}">${mfaStatus.enabled ? 'ON' : 'OFF'}</span></h2>
+      ${mfaSettingsHtml(mfaStatus.enabled)}
+      <div class="divider"></div>
       <h2>Xoá tài khoản vĩnh viễn</h2>
       <p class="sub warn-note">Toàn bộ dữ liệu liên quan (subscription, UUID, thiết bị, lịch sử lưu lượng, session) sẽ bị xoá và không thể khôi phục.</p>
       <button class="danger" id="self-delete">Xoá tài khoản của tôi</button></div>`,
       after: () => {
+        bindMfaSettings();
         document.getElementById('pw-form').onsubmit = async (e) => {
           e.preventDefault();
           try { await api('/api/friend/password', { method: 'POST', body: JSON.stringify({ password: document.getElementById('newpw').value }) });
@@ -792,8 +930,9 @@ async function friendView() {
       <p class="sub">Số liệu nhà mạng là nguồn chuẩn; chênh lệch có thể do miễn cước, overhead, lệch giờ hoặc cửa sổ tính cước.</p></div>` };
   }
 
-  const friendBuilders = { 'Overview': overview, 'Data Usage': dataUsage, 'Routing': routing, 'Network Test': networkTest,
-    'Diagnostics': diagnosticsTab, 'Devices': devices, 'Research': researchTab, 'Shadowrocket': shadowrocket, 'Experimental': experimental, 'Settings': settings };
+  const friendBuilders = { 'Overview': overview, 'Data Usage': dataUsage, 'Routing': routing, 'Gaming': gaming,
+    'Network Test': networkTest, 'Diagnostics': diagnosticsTab, 'Devices': devices, 'Research': researchTab,
+    'Shadowrocket': shadowrocket, 'Experimental': experimental, 'Settings': settings };
   mount('Account', friendBuilders, 'Overview');
 }
 
@@ -997,13 +1136,20 @@ async function adminView() {
   }
 
   async function settings() {
+    const mfaStatus = await api('/api/mfa/status').catch(() => ({ enabled: false }));
     return { html: `<div class="card"><h2>Settings</h2><form id="adminpw"><label>Đổi mật khẩu admin</label>
       <input id="apw" type="password" minlength="8" required><button style="margin-top:12px" type="submit">Cập nhật</button></form>
-      <p class="sub">Secrets được nạp từ .env lúc khởi động, không lưu trong source.</p></div>`,
-      after: () => document.getElementById('adminpw').onsubmit = async (e) => {
-        e.preventDefault();
-        try { await api('/api/admin/password', { method: 'POST', body: JSON.stringify({ password: document.getElementById('apw').value }) });
-          toast('Đã đổi mật khẩu admin'); document.getElementById('apw').value = ''; } catch (err) { toast(err.message); }
+      <p class="sub">Secrets được nạp từ .env lúc khởi động, không lưu trong source.</p>
+      <div class="divider"></div>
+      <h2>Xác thực 2 bước <span class="pill ${mfaStatus.enabled ? 'ok' : 'warn'}">${mfaStatus.enabled ? 'ON' : 'OFF'}</span></h2>
+      ${mfaSettingsHtml(mfaStatus.enabled)}</div>`,
+      after: () => {
+        bindMfaSettings();
+        document.getElementById('adminpw').onsubmit = async (e) => {
+          e.preventDefault();
+          try { await api('/api/admin/password', { method: 'POST', body: JSON.stringify({ password: document.getElementById('apw').value }) });
+            toast('Đã đổi mật khẩu admin'); document.getElementById('apw').value = ''; } catch (err) { toast(err.message); }
+        };
       } };
   }
   async function researchAdmin() {

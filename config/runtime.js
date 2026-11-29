@@ -123,6 +123,7 @@ const control = {
   ws_queue_bytes: num(env.TIKTUNNEL_WS_QUEUE_BYTES || fileControl.ws_queue_bytes, 1024 * 1024),
   ws_heartbeat_ms: num(env.TIKTUNNEL_WS_HEARTBEAT_MS || fileControl.ws_heartbeat_ms, 30000),
   ws_flush_ms: num(env.TIKTUNNEL_WS_FLUSH_MS || fileControl.ws_flush_ms, 2000),
+  gaming_mtu: num(env.TIKTUNNEL_GAMING_MTU || fileControl.gaming_mtu, 1280),
   default_quota_gb: num(env.TIKTUNNEL_DEFAULT_QUOTA_GB || fileControl.default_quota_gb, 0),
   tfo_mode: str(env.TIKTUNNEL_TFO || fileControl.tfo_mode, 'auto').toLowerCase(),
   client_tfo_mode: str(env.TIKTUNNEL_CLIENT_TFO || fileControl.client_tfo_mode, 'auto').toLowerCase(),
@@ -138,6 +139,7 @@ const control = {
     ? tlsEnabled
     : bool(env.TIKTUNNEL_COOKIE_SECURE ?? fileControl.cookie_secure, false),
   web_enabled: env.TIKTUNNEL_DISABLE_WEB === '1' ? false : fileControl.web_enabled !== false,
+  trust_client_ip_header: bool(env.TIKTUNNEL_TRUST_CLIENT_IP_HEADER, fileControl.trust_client_ip_header === true),
   quota_check_ms: num(env.TIKTUNNEL_QUOTA_CHECK_MS || fileControl.quota_check_ms, 10000),
   probe_endpoints: list(env.TIKTUNNEL_PROBE_ENDPOINTS || fileControl.probe_endpoints, ['1.1.1.1:443', '8.8.8.8:443']),
   tiktok_probe_host: str(env.TIKTUNNEL_PROBE_HOST || fileControl.tiktok_probe_host, 'tiktokv.com'),

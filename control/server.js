@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
+const dns = require('node:dns');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const bcrypt = require('bcryptjs');
@@ -16,6 +17,7 @@ const { runDiagnostics } = require('./diagnostics');
 const research = require('./research');
 const api24 = require('./api24');
 const tfo = require('./tfo');
+const mfa = require('./mfa');
 const { certificateInfo } = require('./tls');
 const { ROOT } = cdb;
 let packageVersion = '0.0.0';
@@ -57,6 +59,7 @@ app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (_re
 const startedAt = Date.now();
 const apiTimes = [];
 const rateBuckets = new Map();
+const mfaPending = new Map();
 const activeWs = new Map();
 const liveTraffic = new Map();
 const lastTrafficSeen = new Map();
@@ -75,7 +78,9 @@ function cookieMap(req) {
   return out;
 }
 function clientIp(req) {
-  return String(req.headers['x-tiktunnel-client-ip'] || req.ip || '');
+  const trusted = envcfg.control.trust_client_ip_header === true
+    ? String(req.headers['x-tiktunnel-client-ip'] || '') : '';
+  return trusted || String(req.ip || '');
 }
 function bearerToken(req) {
   const h = req.headers.authorization || '';
@@ -434,6 +439,68 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
   };
 }
 
+function buildGamingProfile(u, deviceId = null, opts = {}) {
+  const v = cdb.getVpnClient(u.id);
+  const s = cdb.getSubscription(u.id);
+  if (!v || !s) return null;
+  const ep = publicEndpoint();
+  const tcp = ep.transport === 'tcp';
+  const enableTfo = opts.tfo === true
+    || (opts.tfo === undefined && String(control.client_tfo_mode || 'auto').toLowerCase() === 'on');
+  const outbound = {
+    type: 'vless', tag: 'gaming-proxy',
+    server: ep.host, server_port: ep.port,
+    uuid: v.uuid, flow: '',
+    packet_encoding: 'xudp',
+    domain_strategy: 'ipv4_only',
+    ...(enableTfo ? { tcp_fast_open: true } : {})
+  };
+  if (!tcp) {
+    outbound.transport = {
+      type: 'ws',
+      path: s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
+      headers: { Host: ep.host }
+    };
+    if (ep.tls) outbound.tls = { enabled: true, server_name: ep.sni };
+  }
+  const config = {
+    log: { level: 'warn', timestamp: true },
+    dns: { servers: [{ type: 'local', tag: 'local-dns' }], final: 'local-dns' },
+    inbounds: [{
+      type: 'tun', tag: 'tun-in',
+      address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+      mtu: Number(control.gaming_mtu || 1280),
+      auto_route: true, strict_route: true, stack: 'system'
+    }],
+    outbounds: [
+      outbound,
+      { type: 'direct', tag: 'direct' },
+      { type: 'block', tag: 'block' }
+    ],
+    route: {
+      rules: [
+        { ip_is_private: true, outbound: 'direct' },
+        { protocol: 'dns', outbound: 'direct' }
+      ],
+      final: 'gaming-proxy',
+      auto_detect_interface: true
+    }
+  };
+  return {
+    config,
+    meta: {
+      profile: 'tiktunnel-gaming',
+      udp: 'UDP uses VLESS xudp; small game packets are not forced through a TCP-based DNS lookup',
+      dns: 'local resolver is used on purpose: game hostnames resolve on the device to reduce added RTT (DNS queries are outside the tunnel)',
+      ipv6: 'ipv4_only avoids IPv6 attempts where the game server has no IPv6 route',
+      mtu: `tun MTU=${Number(control.gaming_mtu || 1280)}; lower MTU can reduce fragmentation on some links, measure on your own network`,
+      tcp_fast_open: enableTfo ? 'requested (client kernel must support it, otherwise normal TCP)' : 'not requested; use ?tfo=1 to opt in',
+      routing: 'private/LAN ranges and DNS go direct; all other traffic uses the gaming outbound',
+      honesty: 'This profile optimises packet handling only. It cannot guarantee lower ping; measure with the Game Ping tool.'
+    }
+  };
+}
+
 let applyChain = Promise.resolve();
 function applyConfig() {
   applyChain = applyChain.catch(() => {}).then(() => new Promise((resolve, reject) => {
@@ -601,12 +668,22 @@ async function handleLogin(req, reply, { withTokens }) {
     return reply.code(401).send({ ok: false, error: 'invalid_credentials' });
   }
   loginFailures.delete(key);
+  if (cdb.getMfa(role, user.id).enabled) {
+    const ticket = crypto.randomBytes(24).toString('base64url');
+    mfaPending.set(ticket, { userId: user.id, role, withTokens, expires: Date.now() + 5 * 60e3, attempts: 0 });
+    cdb.securityEvent(role, 'mfa_challenge', username, clientIp(req));
+    return reply.send({ ok: true, mfa_required: true, ticket, note: 'Nhập mã 6 chữ số từ app xác thực.' });
+  }
+  return finishLogin(req, reply, user, role, withTokens);
+}
+
+function finishLogin(req, reply, user, role, withTokens) {
   const oldId = cookieMap(req).tiktunnel_session;
   if (oldId) cdb.deleteSession(oldId);
   const s = cdb.openSession(user.id, role);
   setSessionCookie(reply, s);
-  cdb.audit(role, 'login', username);
-  cdb.securityEvent(role, 'login', username, clientIp(req));
+  cdb.audit(role, 'login', usernameOf(user));
+  cdb.securityEvent(role, 'login', usernameOf(user), clientIp(req));
   const body = { ok: true, role, csrf: s.csrf };
   if (withTokens) {
     const t = cdb.issueApiTokens(user.id, role);
@@ -618,9 +695,84 @@ async function handleLogin(req, reply, { withTokens }) {
   }
   return reply.send(body);
 }
+function usernameOf(u) { return String(u?.username || ''); }
 
 app.post('/api/auth/login', (req, reply) => handleLogin(req, reply, { withTokens: false }));
 app.post('/api/tikfl/login', (req, reply) => handleLogin(req, reply, { withTokens: true }));
+
+app.post('/api/auth/mfa', async (req, reply) => {
+  if (rateLimited(req, 'mfa_verify', 10, 300000)) return reply.code(429).send({ ok: false, error: 'too_many_attempts' });
+  const ticket = String(req.body?.ticket || '');
+  const pending = mfaPending.get(ticket);
+  if (!pending || pending.expires <= Date.now()) {
+    mfaPending.delete(ticket);
+    return reply.code(401).send({ ok: false, error: 'invalid_ticket' });
+  }
+  pending.attempts++;
+  if (pending.attempts > 5) {
+    mfaPending.delete(ticket);
+    return reply.code(429).send({ ok: false, error: 'too_many_attempts' });
+  }
+  const rec = cdb.getMfa(pending.role, pending.userId);
+  if (!rec.secret || !mfa.verify(rec.secret, req.body?.code)) {
+    cdb.securityEvent(pending.role, 'mfa_failed', String(pending.userId), clientIp(req), `attempt=${pending.attempts}`);
+    return reply.code(401).send({ ok: false, error: 'invalid_code' });
+  }
+  mfaPending.delete(ticket);
+  const user = pending.role === 'admin' ? cdb.getAdmin() : cdb.getUser(pending.userId);
+  if (!user) return reply.code(401).send({ ok: false, error: 'account_unavailable' });
+  cdb.securityEvent(pending.role, 'mfa_success', String(pending.userId), clientIp(req));
+  return finishLogin(req, reply, user, pending.role, pending.withTokens);
+});
+
+function mfaContext(req, reply) {
+  const s = sessionFor(req);
+  if (!s) { reply.code(401).send({ ok: false, error: 'unauthorized' }); return null; }
+  const user = s.role === 'admin' ? cdb.getAdmin() : cdb.getUser(s.user_id);
+  if (!user) { reply.code(404).send({ ok: false, error: 'not_found' }); return null; }
+  return { s, user, role: s.role };
+}
+async function passwordMatches(user, password) {
+  return bcrypt.compare(String(password || ''), user.password_hash || DUMMY_BCRYPT);
+}
+app.get('/api/mfa/status', async (req, reply) => {
+  const ctx = mfaContext(req, reply); if (!ctx) return;
+  const rec = cdb.getMfa(ctx.role, ctx.user.id);
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, enabled: rec.enabled, role: ctx.role });
+});
+app.post('/api/mfa/setup', async (req, reply) => {
+  const ctx = mfaContext(req, reply); if (!ctx) return;
+  if (!csrfOk(req, { session: ctx.s })) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  if (!await passwordMatches(ctx.user, req.body?.password)) return reply.code(401).send({ ok: false, error: 'invalid_password' });
+  const secret = mfa.generateSecret();
+  cdb.setMfa(ctx.role, ctx.user.id, secret, false);
+  cdb.securityEvent(ctx.role, 'mfa_setup', String(ctx.user.id), clientIp(req));
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true, enabled: false, secret,
+    otpauth: mfa.otpauth(secret, ctx.user.username),
+    note: 'Lưu mã QR/secret vào app xác thực, nhập mã 6 chữ số để kích hoạt.'
+  });
+});
+app.post('/api/mfa/enable', async (req, reply) => {
+  const ctx = mfaContext(req, reply); if (!ctx) return;
+  if (!csrfOk(req, { session: ctx.s })) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  const rec = cdb.getMfa(ctx.role, ctx.user.id);
+  if (!rec.secret) return reply.code(409).send({ ok: false, error: 'mfa_not_set_up' });
+  if (!mfa.verify(rec.secret, req.body?.code)) return reply.code(401).send({ ok: false, error: 'invalid_code' });
+  cdb.setMfa(ctx.role, ctx.user.id, rec.secret, true);
+  cdb.securityEvent(ctx.role, 'mfa_enabled', String(ctx.user.id), clientIp(req));
+  return reply.send({ ok: true, enabled: true });
+});
+app.post('/api/mfa/disable', async (req, reply) => {
+  const ctx = mfaContext(req, reply); if (!ctx) return;
+  if (!csrfOk(req, { session: ctx.s })) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  if (!await passwordMatches(ctx.user, req.body?.password)) return reply.code(401).send({ ok: false, error: 'invalid_password' });
+  const rec = cdb.getMfa(ctx.role, ctx.user.id);
+  if (rec.enabled && !mfa.verify(rec.secret, req.body?.code)) return reply.code(401).send({ ok: false, error: 'invalid_code' });
+  cdb.setMfa(ctx.role, ctx.user.id, null, false);
+  cdb.securityEvent(ctx.role, 'mfa_disabled', String(ctx.user.id), clientIp(req));
+  return reply.send({ ok: true, enabled: false });
+});
 
 app.post('/api/auth/refresh', async (req, reply) => {
   if (rateLimited(req, 'refresh', 60, 60000)) {
@@ -885,7 +1037,9 @@ app.get('/api/admin/security', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
   return reply.send({ ok: true, events: cdb.securityEvents(100),
     policy: { password: 'bcrypt cost 12', session: 'HttpOnly/SameSite=Strict', csrf: true,
-      login_lockout: '5 failures / 15 min', rate_limit: '180 req/min/api' } });
+      login_lockout: '5 failures / 15 min', rate_limit: '180 req/min/api',
+      mfa: 'TOTP/SHA1, optional per account', trust_client_ip_header: envcfg.control.trust_client_ip_header === true,
+      headers: 'CSP, nosniff, DENY framing, referrer/permissions policy' } });
 });
 
 // ---- Research Lab (real measurements only) ----
@@ -1108,6 +1262,69 @@ app.get('/api/friend/profile', async (req, reply) => {
   const profile = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   if (!profile) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
   return reply.header('Cache-Control', 'no-store').send({ ok: true, ...profile });
+});
+app.get('/api/friend/gaming/profile', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  const u = cdb.getUser(a.user.id) || a.user;
+  if (!accountReady(u)) return reply.code(403).send({ ok: false, error: 'account_not_ready' });
+  const profile = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  if (!profile) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ...profile });
+});
+
+function isPrivateIPv4(ip) {
+  return /^127\./.test(ip) || /^10\./.test(ip) || /^192\.168\./.test(ip)
+    || /^169\.254\./.test(ip) || /^0\./.test(ip)
+    || (() => { const m = ip.match(/^172\.(\d+)\./); return !!m && Number(m[1]) >= 16 && Number(m[1]) <= 31; })();
+}
+async function resolvePublicIPv4(host) {
+  if (!/^[A-Za-z0-9.-]{1,253}$/.test(host) || host.includes('..')) return null;
+  if (net.isIP(host) === 4) return isPrivateIPv4(host) ? null : host;
+  const ips = await dns.promises.resolve4(host);
+  const safe = ips.filter((ip) => !isPrivateIPv4(ip));
+  return safe.length ? safe[0] : null;
+}
+function tcpProbeIp(ip, port, timeout = 2000) {
+  return new Promise((resolve) => {
+    const t = process.hrtime.bigint();
+    const s = net.connect(port, ip);
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      try { s.destroy(); } catch {}
+      resolve(ok ? +(Number(process.hrtime.bigint() - t) / 1e6).toFixed(2) : null);
+    };
+    s.setTimeout(timeout);
+    s.once('connect', () => finish(true));
+    s.once('timeout', () => finish(false));
+    s.once('error', () => finish(false));
+  });
+}
+app.get('/api/friend/game/ping', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  if (rateLimited(req, 'game_ping', 20, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  const host = String(req.query.host || '').trim().toLowerCase();
+  const port = Number(req.query.port);
+  const samples = Math.min(8, Math.max(3, Number(req.query.samples) || 5));
+  if (!host || !/^[A-Za-z0-9.-]{1,253}$/.test(host)) return reply.code(400).send({ ok: false, error: 'invalid_host' });
+  if (!Number.isFinite(port) || port <= 0 || port >= 65536) return reply.code(400).send({ ok: false, error: 'invalid_port' });
+  let ip;
+  try { ip = await resolvePublicIPv4(host); } catch { ip = null; }
+  if (!ip) return reply.code(400).send({ ok: false, error: 'host_not_public', note: 'Chỉ cho phép host công khai; localhost/private IP bị từ chối.' });
+  const results = [];
+  for (let i = 0; i < samples; i++) results.push(await tcpProbeIp(ip, port));
+  const ok = results.filter((x) => x !== null);
+  const sorted = [...ok].sort((x, y) => x - y);
+  const avg = ok.length ? ok.reduce((a, b) => a + b, 0) / ok.length : null;
+  const jitter = ok.length > 1 ? ok.slice(1).reduce((sum, x, i) => sum + Math.abs(x - ok[i]), 0) / (ok.length - 1) : 0;
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true, host, resolved_ip: ip, port, samples: results,
+    min_ms: sorted[0] ?? null, max_ms: sorted.at(-1) ?? null,
+    avg_ms: avg === null ? null : +avg.toFixed(2), jitter_ms: +jitter.toFixed(2),
+    packet_loss_pct: +((results.length - ok.length) / results.length * 100).toFixed(1),
+    note: 'TCP connect từ máy chủ tới host:port công khai. Không phải ping ICMP từ thiết bị và không đại diện cho đường client → VPN → game.'
+  });
 });
 app.get('/api/sub/:token/profile', async (req, reply) => {
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(req.params.token)) return reply.code(400).send({ ok: false, error: 'invalid_token' });
@@ -1449,19 +1666,21 @@ app.get('/api/experimental/analyze', async (req, reply) => {
   // WebSocket handshake (best-effort HTTP upgrade)
   if (cfg.network === 'ws' && tcpOk) {
     try {
-      const http = require('node:http');
+      const useTls = cfg.tls_mode === 'tls';
+      const httpMod = useTls ? require('node:https') : require('node:http');
       const wsKey = require('node:crypto').randomBytes(16).toString('base64');
       const pathValue = cfg.ws_path || '/vpn';
       const res = await new Promise((resolve, reject) => {
-        const req = http.request({ host, port, path: pathValue, method: 'GET',
+        const req = httpMod.request({ host, port, path: pathValue, method: 'GET',
+          servername: cfg.sni || host, rejectUnauthorized: useTls,
           headers: { 'Connection': 'Upgrade', 'Upgrade': 'websocket', 'Sec-WebSocket-Key': wsKey, 'Sec-WebSocket-Version': '13', 'Host': cfg.host || host } }, (r) => resolve(r));
-        if (cfg.tls_mode === 'tls') { /* skip for plain */ }
         req.on('error', reject);
         req.setTimeout(5000, () => { req.destroy(); reject(new Error('timeout')); });
         req.end();
       });
       const status = res.statusCode;
-      out.push({ id: 'ws', label: 'WebSocket handshake', status: status === 101 ? 'PASS' : 'WARNING', detail: `HTTP ${status}` });
+      out.push({ id: 'ws', label: 'WebSocket handshake', status: status === 101 ? 'PASS' : 'WARNING',
+        detail: `HTTP ${status}${useTls ? ' over TLS' : ''} · SNI=${cfg.sni || host} · Host=${cfg.host || host} · path=${pathValue}` });
     } catch (e) { out.push({ id: 'ws', label: 'WebSocket handshake', status: 'FAIL', detail: String(e.message) }); }
   }
   // repeated TCP probes for packet loss / latency
@@ -1506,9 +1725,20 @@ app.get('/api/experimental/analyze', async (req, reply) => {
   }
   // throughput estimate
   out.push({ id: 'throughput', label: 'Download/Upload throughput', status: 'WARNING', detail: 'Thử nghiệm throughput cần endpoint dữ liệu trên server Experimental; chưa có endpoint, không giả lập.' });
-  return reply.header('Cache-Control', 'no-store').send({ ok: true, enabled: true, branch: 'experimental', host, port, results: out,
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true, enabled: true, branch: 'experimental', host, port, results: out,
+    identity: {
+      server_address: host,
+      http_host_header: cfg.host || host,
+      tls_sni: cfg.tls_mode === 'tls' ? (cfg.sni || host) : null,
+      websocket_path: cfg.network === 'ws' ? (cfg.ws_path || '/vpn') : null,
+      dns_destination: (out.find((x) => x.id === 'dns')?.detail) || null,
+      protocol: cfg.protocol, network: cfg.network
+    },
+    policy: 'Chỉ đo host do bạn cấu hình. Không giả mạo TikTok/api24, không né cước, không dùng làm outbound mặc định.',
     summary: { pass: out.filter(c=>c.status==='PASS').length, fail: out.filter(c=>c.status==='FAIL').length,
-      warning: out.filter(c=>c.status==='WARNING').length } });
+      warning: out.filter(c=>c.status==='WARNING').length }
+  });
 });
 app.get('/api/friend/live', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
