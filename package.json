@@ -12,7 +12,8 @@
     "test:stability": "node tests/control-stability.js 120",
     "test:core": "node tests/core-upgrade-test.js",
     "test:app": "node tests/app-api-test.js",
-    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js"
+    "test:optimization": "node tests/optimization-test.js",
+    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",

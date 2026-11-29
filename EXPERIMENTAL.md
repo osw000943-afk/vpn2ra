@@ -39,7 +39,9 @@ Main import is unaffected: `/api/friend/import` and `/api/friend/import/experime
 ## Server architecture
 
 When enabled and using the same VPS, render-control-config.js adds a separate inbound
-`vless-experimental-in` on internal port 23956 with dedicated experimental UUIDs.
+`vless-experimental-in` or `vmess-experimental-in` on internal port 23956. The protocol
+and network (`ws` or tcp) follow the saved experimental config; shared UUID mode accepts
+the UUID shown in the client URI, while per-user mode uses dedicated experimental UUIDs.
 Main inbounds (23954, 23955) are unchanged. Rollback is handled by apply-control-config.sh
 which backs up `config/sing-box.json` before applying.
 

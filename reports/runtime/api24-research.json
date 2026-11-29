@@ -1,0 +1,156 @@
+{
+  "branch": "api24",
+  "measured_at": "2026-11-29T11:23:45.114Z",
+  "duration_ms": 95,
+  "config": {
+    "enabled": true,
+    "host": "api24-normal-alisg.tiktokv.com",
+    "port": 443,
+    "timeout_ms": 8000
+  },
+  "dns": {
+    "a": [
+      "172.66.1.232",
+      "162.159.141.236"
+    ],
+    "aaaa": [
+      "2a06:98c1:58::1e4",
+      "2606:4700:7::1e4"
+    ],
+    "cname": [
+      "api24-normal-alisg.tiktokv.com.cdn.cloudflare.net"
+    ],
+    "errors": {
+      "a": null,
+      "aaaa": null,
+      "cname": null
+    }
+  },
+  "tcp": {
+    "443": {
+      "ok": true,
+      "port": 443,
+      "ms": 4.4,
+      "error": null
+    },
+    "port_80": {
+      "ok": true,
+      "port": 80,
+      "ms": 4.68,
+      "error": null
+    }
+  },
+  "tls": {
+    "ok": true,
+    "ms": 26.76,
+    "protocol": "TLSv1.3",
+    "alpn": "h2",
+    "authorized": true,
+    "authorization_error": null,
+    "cert": {
+      "subject": {
+        "CN": "*.tiktokv.com"
+      },
+      "issuer": {
+        "C": "US",
+        "O": "DigiCert Inc",
+        "OU": "www.digicert.com",
+        "CN": "RapidSSL TLS RSA CA G1"
+      },
+      "san": "DNS:*.tiktokv.com, DNS:tiktokv.com",
+      "valid_from": "May 20 00:00:00 2026 GMT",
+      "valid_to": "Dec  4 23:59:59 2026 GMT",
+      "fingerprint256": "B9:7F:CB:88:79:1B:7F:55:4D:E6:1F:50:B0:EE:B6:2C:CA:7C:75:FF:C5:58:59:12:4A:91:B3:2D:C2:21:0D:EE"
+    }
+  },
+  "http1": {
+    "ok": true,
+    "ms": 42.51,
+    "path": "/",
+    "http_version": "1.1",
+    "status": 404,
+    "server": "cloudflare",
+    "cf_ray": "a6213df6a9f6f910-SIN",
+    "content_type": "text/html",
+    "alt_svc": "h3=\":443\"; ma=86400"
+  },
+  "http2": {
+    "ok": true,
+    "ms": 72.45,
+    "path": "/",
+    "status": 404,
+    "server": "cloudflare",
+    "cf_ray": "a6213df6cb7c3f8c-SIN",
+    "content_type": "text/html",
+    "alt_svc": "h3=\":443\"; ma=86400"
+  },
+  "websocket": {
+    "root": {
+      "ok": true,
+      "ms": 46.68,
+      "path": "/",
+      "status": 404,
+      "upgraded": false,
+      "server": "cloudflare",
+      "cf_ray": "a6213df6ce0f55ec-SIN"
+    },
+    "vpn_path": {
+      "ok": true,
+      "ms": 44.95,
+      "path": "/vpn",
+      "status": 404,
+      "upgraded": false,
+      "server": "cloudflare",
+      "cf_ray": "a6213df6bb7ab954-SIN"
+    }
+  },
+  "classification": {
+    "cloudflare": true,
+    "role": "cloudflare_cdn_edge",
+    "ws_accepted": false,
+    "verdict": "CDN_EDGE_NO_WEBSOCKET_RELAY"
+  },
+  "interpretation": {
+    "server_address": "api24-normal-alisg.tiktokv.com",
+    "http_host_header": "api24-normal-alisg.tiktokv.com",
+    "tls_sni": "api24-normal-alisg.tiktokv.com",
+    "websocket_path_probed": [
+      "/",
+      "/vpn"
+    ],
+    "dns_destination": {
+      "a": [
+        "172.66.1.232",
+        "162.159.141.236"
+      ],
+      "aaaa": [
+        "2a06:98c1:58::1e4",
+        "2606:4700:7::1e4"
+      ],
+      "cname": [
+        "api24-normal-alisg.tiktokv.com.cdn.cloudflare.net"
+      ]
+    },
+    "asn": [
+      {
+        "ip": "172.66.1.232",
+        "asn": "13335",
+        "prefix": "172.66.0.0/22",
+        "country": "US",
+        "registry": "arin",
+        "allocated": "2015-02-25"
+      },
+      {
+        "ip": "162.159.141.236",
+        "asn": "13335",
+        "prefix": "162.159.128.0/19",
+        "country": "US",
+        "registry": "arin",
+        "allocated": "2013-05-23"
+      }
+    ],
+    "role": "cloudflare_cdn_edge",
+    "vpn_relay_capability": "No WebSocket upgrade was accepted. This hostname is not a generic VPN relay; it is a CDN/API edge for TikTok.",
+    "policy": "No application-identity spoofing, no traffic faking, no carrier billing evasion. Only the target hostname is probed."
+  }
+}

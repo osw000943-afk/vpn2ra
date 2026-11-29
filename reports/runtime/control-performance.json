@@ -1,18 +1,18 @@
 {
-  "measured_at": "2026-11-27T11:16:13.260Z",
+  "measured_at": "2026-11-29T11:23:51.510Z",
   "results": {
     "idle": {
-      "singbox_rss_kb": 53324,
-      "api_rss_kb": 81112
+      "singbox_rss_kb": 53168,
+      "api_rss_kb": 93032
     },
-    "dns": "117.5.211.146",
-    "external_tcp_23952": {
-      "ok": false,
-      "err": "ECONNREFUSED"
-    },
-    "https_subdomain_443": {
+    "dns": "127.0.0.1",
+    "public_tcp": {
       "ok": true,
-      "ms": 17
+      "ms": 2
+    },
+    "public_https": {
+      "ok": true,
+      "ms": 7
     },
     "probes": {
       "1.1.1.1:443": {
@@ -22,30 +22,26 @@
       "8.8.8.8:443": {
         "ok": true,
         "ms": 2
-      },
-      "app-medium-1-ac2e.cldcode.host:443": {
-        "ok": true,
-        "ms": 2
       }
     },
     "clients_1": {
       "all_ok": true,
-      "aggregate_mbit_s": 1001.62,
+      "aggregate_mbit_s": 808.54,
       "latency_ms": [
-        67
+        82
       ],
-      "cpu_pct": 85.71,
-      "rss_delta_kb": 1196
+      "cpu_pct": 92.86,
+      "rss_delta_kb": 1392
     },
     "clients_2": {
       "all_ok": true,
-      "aggregate_mbit_s": 979.69,
+      "aggregate_mbit_s": 844.14,
       "latency_ms": [
-        82,
-        55
+        77,
+        82
       ],
-      "cpu_pct": 92.31,
-      "rss_delta_kb": 180
+      "cpu_pct": 96.77,
+      "rss_delta_kb": 204
     }
   }
 }

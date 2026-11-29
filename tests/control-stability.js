@@ -35,7 +35,7 @@ async function main() {
     });
   }
   start(); await sleep(2000);
-  const sb = Number(fs.readFileSync(path.join(ROOT, 'logs', 'sing-box.pid'), 'utf8').trim());
+  let sb = Number(fs.readFileSync(path.join(ROOT, 'logs', 'sing-box.pid'), 'utf8').trim());
   const t0 = Date.now(); let last = cpu(), ok = 0, fail = 0, recovery = null;
   const samples = [];
   console.log(`control stability ${DURATION}s`);
@@ -49,6 +49,7 @@ async function main() {
     if (recovery === null && el >= Math.floor(DURATION / 2)) {
       execFileSync('bash', [path.join(ROOT, 'scripts', 'restart.sh')], { cwd: ROOT, stdio: 'ignore' });
       await sleep(2000); start(); await sleep(2000);
+      sb = Number(fs.readFileSync(path.join(ROOT, 'logs', 'sing-box.pid'), 'utf8').trim());
       recovery = fetchVia(18900) ? 'PASS' : 'FAIL';
     }
     if (el % 30 === 0) console.log(`t=${el}s ok=${o2}/2 fail=${f2}`);

@@ -1,11 +1,11 @@
 {
-  "duration_s": 126,
-  "samples": 12,
-  "rss_start_kb": 54792,
-  "rss_end_kb": 0,
-  "cpu_avg_pct": 30.33,
-  "transfers_ok": 24,
-  "transfers_fail": 0,
+  "duration_s": 67,
+  "samples": 6,
+  "rss_start_kb": 54888,
+  "rss_end_kb": 54956,
+  "cpu_avg_pct": 20.11,
+  "transfers_ok": 11,
+  "transfers_fail": 1,
   "restart_recovery": "PASS",
   "completed_30_min": false,
   "reason": "external Cloudcode TCP/WS path unavailable; local-only smoke"

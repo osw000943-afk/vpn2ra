@@ -14,8 +14,15 @@ const cdb = require('./db');
 const envcfg = require('../config/runtime');
 const { runDiagnostics } = require('./diagnostics');
 const research = require('./research');
+const api24 = require('./api24');
+const tfo = require('./tfo');
 const { certificateInfo } = require('./tls');
 const { ROOT } = cdb;
+let packageVersion = '0.0.0';
+try {
+  packageVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || packageVersion;
+} catch {}
+const tfoStatus = tfo.status(envcfg.control.tfo_mode);
 const control = {
   ...envcfg.control,
   appHost: '127.0.0.1',
@@ -29,6 +36,7 @@ const control = {
 };
 
 const RESEARCH_TARGETS = [
+  { id: 'api24', label: 'TikTok API24 (api24-normal-alisg.tiktokv.com)', host: 'api24-normal-alisg.tiktokv.com' },
   { id: 'tiktok', label: 'TikTok CDN (tiktokv.com)', host: 'tiktokv.com' },
   { id: 'youtube', label: 'YouTube (www.youtube.com)', host: 'www.youtube.com' },
   { id: 'apple', label: 'Safari/Apple (www.apple.com)', host: 'www.apple.com' },
@@ -289,17 +297,25 @@ function experimentalUri(u, deviceId = null) {
   const security = cfg.tls_mode === 'tls' ? 'tls' : 'none';
   return `vless://${uuid}@${address}:${port}?encryption=none&type=tcp&security=${security}&sni=${sni}#${name}`;
 }
-function buildFullTunnelProfile(u, deviceId = null) {
+function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
   const v = cdb.getVpnClient(u.id);
   const s = cdb.getSubscription(u.id);
   if (!v || !s) return null;
   const ep = publicEndpoint();
   const tcp = ep.transport === 'tcp';
+  // The remote client OS is unknown from the server, so "auto" deliberately
+  // leaves TFO out. It can be requested per profile (?tfo=1) or enabled for all
+  // generated profiles with client_tfo_mode=on. sing-box falls back to a normal
+  // TCP connect if the client kernel cannot use TFO.
+  const enableTfo = opts.tfo === true
+    || (opts.tfo === undefined && String(control.client_tfo_mode || 'auto').toLowerCase() === 'on');
+  const tfoFields = enableTfo ? { tcp_fast_open: true } : {};
   const outbound = tcp
     ? {
         type: 'vless', tag: 'proxy',
         server: ep.host, server_port: ep.port,
-        uuid: v.uuid, flow: '', packet_encoding: 'xudp'
+        uuid: v.uuid, flow: '', packet_encoding: 'xudp',
+        ...tfoFields
       }
     : {
         type: 'vless', tag: 'proxy',
@@ -310,7 +326,8 @@ function buildFullTunnelProfile(u, deviceId = null) {
           path: s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
           headers: { Host: ep.host }
         },
-        ...(ep.tls ? { tls: { enabled: true, server_name: ep.sni } } : {})
+        ...(ep.tls ? { tls: { enabled: true, server_name: ep.sni } } : {}),
+        ...tfoFields
       };
   const config = {
     log: { level: 'warn', timestamp: true },
@@ -355,7 +372,11 @@ function buildFullTunnelProfile(u, deviceId = null) {
       ipv6: 'IPv6 is routed into the tunnel; no outside-tunnel IPv6 route is configured',
       dns: 'DNS resolved through the tunnel (remote-dns detoured to proxy); only the proxy hostname is resolved locally',
       udp: 'UDP forwarded via VLESS xudp; TCP via VLESS',
-      routing_check: 'verify with a public IP echo after connecting; this file does not guarantee carrier-side behaviour'
+      tcp_fast_open: enableTfo
+        ? 'requested; the client OS/kernel must support TFO, otherwise sing-box performs a normal TCP connect'
+        : 'not requested (remote client capability is unknown; use ?tfo=1 or client_tfo_mode=on to opt in)',
+      routing_check: 'verify with a public IP echo after connecting; this file does not guarantee carrier-side behaviour',
+      reconnect: 'the client is responsible for reconnect/backoff; the server enforces heartbeat, idle timeout and bounded queues'
     }
   };
 }
@@ -380,7 +401,7 @@ app.addHook('onRequest', async (req, reply) => {
   if (control.tls_enabled === true) reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   reply.header('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
   if (req.url.startsWith('/api/') && rateLimited(req, 'api', 180, 60000)) {
-    reply.code(429).send({ ok: false, error: 'rate_limited' });
+    return reply.code(429).send({ ok: false, error: 'rate_limited' });
   }
 });
 app.addHook('onResponse', async (req) => {
@@ -400,7 +421,7 @@ app.addHook('onSend', async (req, reply, payload) => {
     if (!String(reply.getHeader('content-type') || '').includes('application/json')) return payload;
     if (reply.getHeader('content-encoding')) return payload;
     const body = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload));
-    if (body.length < 2048) return payload;
+    if (body.length < 1024) return payload;
     const accept = String(req.headers['accept-encoding'] || '');
     if (/\bbr\b/.test(accept)) {
       const out = zlib.brotliCompressSync(body, {
@@ -421,7 +442,14 @@ app.addHook('onSend', async (req, reply, payload) => {
   } catch {}
   return payload;
 });
-app.setErrorHandler((err, _req, reply) => reply.code(400).send({ ok: false, error: 'bad_request' }));
+app.setErrorHandler((err, req, reply) => {
+  const status = Number(err?.statusCode || err?.status || 0);
+  if (status >= 400 && status < 500) {
+    return reply.code(status).send({ ok: false, error: 'bad_request' });
+  }
+  process.stderr.write(`control request error ${req?.method || '-'} ${req?.url || '-'}: ${err?.stack || err?.message || err}\n`);
+  return reply.code(500).send({ ok: false, error: 'internal_error' });
+});
 
 function readStatic(name, type) {
   return (req, reply) => {
@@ -429,8 +457,7 @@ function readStatic(name, type) {
     reply.header('Cache-Control', 'no-store, max-age=0');
     let body = fs.readFileSync(path.join(ROOT, 'web', name));
     if (name.endsWith('.html')) {
-      const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-      body = Buffer.from(body.toString('utf8').replace(/__VER__/g, pkg.version));
+      body = Buffer.from(body.toString('utf8').replace(/__VER__/g, packageVersion));
     }
     reply.type(type).send(body);
   };
@@ -452,6 +479,7 @@ app.get('/health', async () => ({
   tls: control.tls_enabled === true,
   ws_enabled: !!control.ws_path,
   web_enabled: control.webEnabled,
+  tcp_fast_open: { server: tfoStatus.server, client: tfoStatus.client, mode: tfoStatus.mode, fallback: tfoStatus.fallback },
   db_ok: (() => { try { return String(cdb.db.prepare('PRAGMA quick_check').get()?.quick_check || '').toLowerCase() === 'ok'; } catch { return false; } })(),
   sing_box: processAlive(readPid('sing-box.pid')),
   uptime_s: Math.floor((Date.now() - startedAt) / 1000)
@@ -467,6 +495,8 @@ app.get('/api', async () => ({
   ws_path: control.ws_path,
   public_endpoint: publicEndpointString(),
   web_enabled: control.webEnabled,
+  tcp_fast_open: { server: tfoStatus.server, client: tfoStatus.client, mode: tfoStatus.mode, fallback: tfoStatus.fallback },
+  api24: { enabled: api24.getConfig().enabled, host: api24.getConfig().host, note: 'Research profile only; never used as the VPN outbound.' },
   endpoints: {
     login: 'POST /api/tikfl/login',
     refresh: 'POST /api/auth/refresh',
@@ -477,7 +507,9 @@ app.get('/api', async () => ({
     import: 'GET /api/friend/import',
     live: 'GET /api/friend/live',
     ping: 'GET /api/net/ping',
-    speedtests: 'GET /api/friend/speedtests'
+    speedtests: 'GET /api/friend/speedtests',
+    api24: 'GET /api/admin/api24, POST /api/admin/api24, POST /api/admin/api24/run',
+    report: 'GET /api/admin/report'
   },
   docs: 'APP_API.md'
 }));
@@ -875,6 +907,82 @@ app.get('/api/friend/research', async (req, reply) => {
   });
 });
 
+// ---- API24 Research Profile (off by default, never a VPN outbound) ----
+app.get('/api/admin/api24', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  const cfg = api24.getConfig();
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    branch: api24.BRANCH,
+    config: cfg,
+    tcp_fast_open: tfo.status(control.tfo_mode),
+    latest: api24.publicSummary(api24.latestRun()),
+    policy: 'Research only. The profile probes DNS/TCP/TLS/HTTP/WebSocket. It is never used as the VPN outbound and no user traffic is forwarded to it.'
+  });
+});
+app.post('/api/admin/api24', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  const b = req.body || {};
+  if (b.host !== undefined && !api24.validHost(b.host)) return reply.code(400).send({ ok: false, error: 'invalid_host' });
+  if (b.port !== undefined) {
+    const p = Number(b.port);
+    if (!Number.isFinite(p) || p <= 0 || p >= 65536) return reply.code(400).send({ ok: false, error: 'invalid_port' });
+  }
+  if (b.timeout_ms !== undefined) {
+    const t = Number(b.timeout_ms);
+    if (!Number.isFinite(t) || t < 1000 || t > 30000) return reply.code(400).send({ ok: false, error: 'invalid_timeout' });
+  }
+  try {
+    fs.mkdirSync(path.join(ROOT, 'backups'), { recursive: true });
+    fs.writeFileSync(path.join(ROOT, 'backups', 'api24-config.last.json'), JSON.stringify(api24.getConfig(), null, 2) + '\n', { mode: 0o600 });
+  } catch {}
+  const next = api24.setConfig({
+    enabled: b.enabled === undefined ? undefined : b.enabled === true,
+    host: b.host,
+    port: b.port,
+    timeout_ms: b.timeout_ms
+  });
+  cdb.securityEvent('admin', 'api24_config_updated', next.host, clientIp(req), `enabled=${next.enabled}`);
+  return reply.send({ ok: true, branch: api24.BRANCH, config: next });
+});
+app.post('/api/admin/api24/run', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  if (rateLimited(req, 'api24_run', 5, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  const cfg = api24.getConfig();
+  if (!cfg.enabled) return reply.code(409).send({ ok: false, error: 'api24_disabled', note: 'Enable the API24 Research Profile before running probes.' });
+  const result = await api24.research(cfg);
+  const id = cdb.addResearchRun({
+    branch: api24.BRANCH,
+    target: cfg.host,
+    kind: 'api24_probe',
+    status: result.classification.verdict,
+    hypothesis: 'api24_is_tiktok_cdn_not_vpn_relay',
+    verdict: result.classification.ws_accepted ? 'testing' : 'evidence',
+    detail: JSON.stringify(result),
+    actor: 'admin'
+  });
+  cdb.securityEvent('admin', 'api24_research_run', cfg.host, clientIp(req), `verdict=${result.classification.verdict}`);
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    id,
+    branch: api24.BRANCH,
+    result,
+    note: 'Measured from this server only. It does not prove carrier classification or billing behaviour.'
+  });
+});
+app.get('/api/friend/api24', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  const cfg = api24.getConfig();
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    branch: api24.BRANCH,
+    enabled: cfg.enabled,
+    host: cfg.host,
+    latest: api24.publicSummary(api24.latestRun()),
+    note: 'Read-only. This profile is research-only and is never selected automatically for VPN traffic.'
+  });
+});
+
 app.get('/api/friend/me', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   return reply.send({ ok: true, user: publicSelf(cdb.getUser(a.user.id) || a.user) });
@@ -920,7 +1028,7 @@ app.get('/api/friend/profile', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const u = cdb.getUser(a.user.id) || a.user;
   if (!accountReady(u)) return reply.code(403).send({ ok: false, error: 'account_not_ready' });
-  const profile = buildFullTunnelProfile(u, req.query.device);
+  const profile = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   if (!profile) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
   return reply.header('Cache-Control', 'no-store').send({ ok: true, ...profile });
 });
@@ -928,7 +1036,7 @@ app.get('/api/sub/:token/profile', async (req, reply) => {
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(req.params.token)) return reply.code(400).send({ ok: false, error: 'invalid_token' });
   const u = cdb.getUserByToken(req.params.token);
   if (!u || !accountReady(u)) return reply.code(404).send({ ok: false, error: 'not_found' });
-  const profile = buildFullTunnelProfile(u, req.query.device);
+  const profile = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   if (!profile) return reply.code(404).send({ ok: false, error: 'not_found' });
   reply.header('Cache-Control', 'no-store');
   reply.header('Content-Disposition', `attachment; filename="tiktunnel-fulltunnel-${String(u.username).replace(/[^A-Za-z0-9_.-]/g, '_')}.json"`);
@@ -968,7 +1076,7 @@ app.get('/api/vpn/config', async (req, reply) => {
   const usable = ready && !!rawUri;
   const uri = usable ? rawUri : null;
   const sub = usable ? cdb.getSubscription(u.id) : null;
-  const profile = usable ? buildFullTunnelProfile(u, deviceId) : null;
+  const profile = usable ? buildFullTunnelProfile(u, deviceId, { tfo: req.query.tfo === '1' }) : null;
   reply.header('Cache-Control', 'no-store');
   return reply.send({
     ok: true,
@@ -1751,6 +1859,70 @@ app.get('/api/admin/metrics', async (req, reply) => {
   });
 });
 
+app.get('/api/admin/report', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  const users = cdb.listUsers().filter((u) => !u.revoked_at);
+  const stats = systemStats();
+  const tls = tlsStatus();
+  const sbPid = readPid('sing-box.pid');
+  const api24Cfg = api24.getConfig();
+  const researchRuns = cdb.listResearchRuns(30).map((r) => ({
+    ts: r.ts, branch: r.branch, target: r.target, kind: r.kind, status: r.status, verdict: r.verdict
+  }));
+  const report = {
+    schema: 'tiktunnel.optimization-report.v1',
+    generated_at: new Date().toISOString(),
+    product: { name: 'TikTunnl', version: packageVersion },
+    uptime_s: Math.floor((Date.now() - startedAt) / 1000),
+    runtime: {
+      node: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      vpn_mode: control.vpn_mode || 'ws',
+      public_endpoint: publicEndpointString(),
+      ws_path: control.ws_path,
+      web_enabled: control.webEnabled
+    },
+    tcp_fast_open: tfo.status(control.tfo_mode),
+    api24: {
+      ...api24Cfg,
+      latest: api24.publicSummary(api24.latestRun()),
+      policy: 'Research-only. Never selected as the VPN outbound; no traffic is forwarded and no application identity is spoofed.'
+    },
+    health: {
+      api: true,
+      sing_box_process: processAlive(sbPid),
+      sing_box_config: (() => { try { return fs.existsSync(path.join(ROOT, 'config', 'sing-box.json')); } catch { return false; } })(),
+      db_integrity: (() => { try { return String(cdb.db.prepare('PRAGMA quick_check').get()?.quick_check || '').toLowerCase() === 'ok'; } catch { return false; } })(),
+      tls_configured: !!control.tls_enabled,
+      tls_valid: !control.tls_enabled || (!!tls.enabled && !tls.error && !tls.expired && tls.key_matches !== false),
+      ws_proxy: processAlive(readPid('port-mux.pid'))
+    },
+    process: { pid: process.pid, rss_kb: procRssKb(), fd_count: fdCount(), uptime_s: Math.floor(process.uptime()), cpu_pct: stats.cpu_pct },
+    host: { ram_used_kb: stats.ram_used_kb, ram_total_kb: stats.ram_total_kb, disk_free: stats.disk_free, disk_total: stats.disk_total },
+    ws: wsStats(),
+    traffic: (() => {
+      const total = cdb.db.prepare('SELECT COALESCE(SUM(upload_bytes),0) AS up, COALESCE(SUM(download_bytes),0) AS down FROM traffic_usage').get();
+      return { up: Number(total.up), down: Number(total.down), total: Number(total.up) + Number(total.down) };
+    })(),
+    accounts: { friends: users.length, max_friends: envcfg.maxUsers },
+    research_runs: researchRuns,
+    notes: [
+      'All numbers are measured live from this server; no benchmark result is inferred.',
+      'Client OS capability and carrier classification cannot be measured from the server and are not claimed.',
+      'API24 is a CDN/API research target only; see TIKTUNNL_OPTIMIZATION_REPORT.md for interpretation.'
+    ]
+  };
+  try {
+    const dir = path.join(ROOT, 'reports', 'runtime');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'control-report.json');
+    fs.writeFileSync(file, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
+    fs.chmodSync(file, 0o600);
+  } catch {}
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, report });
+});
+
 const wss = new WebSocketServer({
   noServer: true,
   maxPayload: Number(control.ws_max_payload || 1024 * 1024),
@@ -1761,12 +1933,16 @@ const wsPairs = new Set();
 const wsPerUser = new Map();
 let wsSeq = 0;
 let wsTotalConnections = 0;
+let wsHandshakeOk = 0;
+let wsHandshakeFailure = 0;
+const wsHandshakeSamples = [];
 let wsRejected = 0;
 const wsRejectReasons = new Map();
 const wsCloseReasons = new Map();
 
 function rejectReason(reason) {
   wsRejected++;
+  wsHandshakeFailure++;
   wsRejectReasons.set(reason, (wsRejectReasons.get(reason) || 0) + 1);
 }
 
@@ -1781,6 +1957,12 @@ function wsStats() {
   return {
     active_connections: wsPairs.size,
     total_connections: wsTotalConnections,
+    handshake_success: wsHandshakeOk,
+    handshake_failure: wsHandshakeFailure,
+    handshake_last_ms: wsHandshakeSamples.length ? wsHandshakeSamples[wsHandshakeSamples.length - 1] : null,
+    handshake_avg_ms: wsHandshakeSamples.length
+      ? +(wsHandshakeSamples.reduce((a, b) => a + b, 0) / wsHandshakeSamples.length).toFixed(2)
+      : null,
     rejected: wsRejected,
     reject_reasons: Object.fromEntries(wsRejectReasons),
     close_reasons: Object.fromEntries(wsCloseReasons),
@@ -1794,26 +1976,54 @@ function wsStats() {
   };
 }
 
+function queueLimits() {
+  return {
+    bytes: Number(control.ws_queue_bytes || 1024 * 1024),
+    items: Number(control.ws_queue_limit || 64),
+    low: Math.floor(Number(control.ws_queue_bytes || 1024 * 1024) / 2)
+  };
+}
+function stopQueuePump(queue) {
+  if (queue.pump) { clearTimeout(queue.pump); queue.pump = null; }
+}
+function scheduleQueuePump(sock, queue) {
+  if (queue.pump || sock.readyState !== WebSocket.OPEN) return;
+  queue.pump = setTimeout(() => {
+    queue.pump = null;
+    if (sock.readyState !== WebSocket.OPEN) return;
+    const drained = drainQueue(sock, queue);
+    if (!drained) scheduleQueuePump(sock, queue);
+  }, 1);
+  if (queue.pump?.unref) queue.pump.unref();
+}
 function queueSend(sock, queue, data) {
-  if (sock.readyState === WebSocket.OPEN) {
-    if (sock.bufferedAmount > Number(control.ws_queue_bytes || 1024 * 1024)) return false;
+  const { bytes: high, items: maxItems } = queueLimits();
+  if (sock.readyState === WebSocket.OPEN && queue.items.length === 0) {
+    if (sock.bufferedAmount > high) {
+      const size = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
+      if (queue.items.length >= maxItems || queue.bytes + size > high) return false;
+      queue.items.push(data);
+      queue.bytes += size;
+      scheduleQueuePump(sock, queue);
+      return true;
+    }
     try { sock.send(data, { binary: true }); } catch { return false; }
     return true;
   }
   const size = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
-  if (queue.items.length >= Number(control.ws_queue_limit || 64) || queue.bytes + size > Number(control.ws_queue_bytes || 1024 * 1024)) {
-    return false;
-  }
+  if (queue.items.length >= maxItems || queue.bytes + size > high) return false;
   queue.items.push(data);
   queue.bytes += size;
+  scheduleQueuePump(sock, queue);
   return true;
 }
 function drainQueue(sock, queue) {
+  const { high } = queueLimits();
   while (queue.items.length && sock.readyState === WebSocket.OPEN) {
     const data = queue.items.shift();
     queue.bytes -= Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
     try { sock.send(data, { binary: true }); } catch { return false; }
-    if (sock.bufferedAmount > Number(control.ws_queue_bytes || 1024 * 1024)) break;
+    if (sock.bufferedAmount > high) break;
   }
   return queue.items.length === 0;
 }
@@ -1852,6 +2062,8 @@ function closePair(pair, code = 1000, reason = 'normal') {
   pair.closed = true;
   if (pair.flushTimer) clearTimeout(pair.flushTimer);
   pair.flushTimer = null;
+  stopQueuePump(pair.clientQueue);
+  stopQueuePump(pair.upQueue);
   try { flushPair(pair, true); } catch {}
   try {
     cdb.db.prepare('UPDATE connection_sessions SET ts_end=?, upload_bytes=?, download_bytes=?, status=? WHERE id=?')
@@ -2004,12 +2216,16 @@ app.server.on('upgrade', (req, socket, head) => {
     if (!known) cdb.notify({ userId: user.id, role: 'friend', type: 'device',
       title: 'Thiết bị mới đã kết nối VPN', body: `Device ID: ${deviceId}` });
   }
+  const handshakeStart = Date.now();
   const handshakeTimer = setTimeout(() => {
     rejectReason('handshake_timeout');
     try { socket.destroy(); } catch {}
   }, Number(control.ws_handshake_timeout_ms || 10000));
   wss.handleUpgrade(req, socket, head, (ws) => {
     clearTimeout(handshakeTimer);
+    wsHandshakeOk++;
+    wsHandshakeSamples.push(Date.now() - handshakeStart);
+    if (wsHandshakeSamples.length > 100) wsHandshakeSamples.shift();
     let up;
     try {
       up = new WebSocket(`ws://${control.singbox_ws_host}:${control.singbox_ws_port}${control.ws_path}`, {

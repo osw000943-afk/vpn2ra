@@ -108,7 +108,7 @@ function validateExpiry(value) {
 
 let applyChain = Promise.resolve();
 function applyConfig() {
-  applyChain = applyChain.then(
+  applyChain = applyChain.catch(() => {}).then(
     () =>
       new Promise((resolve, reject) => {
         execFile(

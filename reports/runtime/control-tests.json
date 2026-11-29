@@ -10,14 +10,14 @@
     "detail": ""
   },
   {
-    "name": "friend limit enforced (max 3)",
+    "name": "friend limit enforced (max 2)",
     "status": "PASS",
     "detail": ""
   },
   {
-    "name": "3 friends exist",
+    "name": "2 friends exist",
     "status": "PASS",
-    "detail": "3"
+    "detail": "2"
   },
   {
     "name": "UUIDs unique",
@@ -31,11 +31,6 @@
   },
   {
     "name": "password set for friend2",
-    "status": "PASS",
-    "detail": ""
-  },
-  {
-    "name": "password set for friend3",
     "status": "PASS",
     "detail": ""
   },
@@ -122,7 +117,7 @@
   {
     "name": "VLESS URI uses verified public TCP endpoint",
     "status": "PASS",
-    "detail": "localhost:23952"
+    "detail": "127.0.0.1:23952"
   },
   {
     "name": "VLESS URI uses TCP transport without TLS on public port",

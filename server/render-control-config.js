@@ -10,14 +10,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const cdb = require('../control/db');
 const runtime = require('../config/runtime');
+const tfo = require('../control/tfo');
 
 const control = runtime.control;
 const mode = control.vpn_mode || 'ws';
+const tfoDecision = tfo.resolve(control.tfo_mode);
 
 const users = cdb.activeVpnUsers().map((u) => ({ name: u.username, uuid: u.uuid, flow: '' }));
 
+function withTfo(inbound) {
+  if (tfoDecision.server) inbound.tcp_fast_open = true;
+  return inbound;
+}
+
 const inbounds = [
-  {
+  withTfo({
     type: 'vless',
     tag: 'vless-ws-in',
     listen: control.singbox_ws_host,
@@ -27,30 +34,41 @@ const inbounds = [
       type: 'ws',
       path: control.ws_path || '/vpn'
     }
-  },
-  {
+  }),
+  withTfo({
     type: 'vless',
     tag: 'vless-tcp-in',
     listen: '127.0.0.1',
     listen_port: Number(control.vless_tcp_port || 23955),
-    users,
-    tcp_fast_open: true
-  }
+    users
+  })
 ];
 
 let expCfg = null;
 try { expCfg = cdb.getExperimentalConfig(); } catch {}
 if (expCfg && expCfg.enabled) {
-  for (const u of cdb.activeVpnUsers()) cdb.getOrCreateExperimentalUuid(u.id);
-  const expUsers = cdb.listExperimentalClients().map((u) => ({ name: u.username + '-exp', uuid: u.uuid, flow: '' }));
-  inbounds.push({
-    type: 'vless',
-    tag: 'vless-experimental-in',
+  const active = cdb.activeVpnUsers();
+  let expUsers;
+  if (expCfg.uuid_mode === 'shared') {
+    // The client URI uses cfg.uuid when set, otherwise each account's own UUID.
+    // The inbound must accept exactly those values or shared mode silently fails.
+    expUsers = active.map((u) => ({ name: u.username + '-exp', uuid: expCfg.uuid || u.uuid, flow: '' }));
+  } else {
+    for (const u of active) cdb.getOrCreateExperimentalUuid(u.id);
+    expUsers = cdb.listExperimentalClients().map((u) => ({ name: u.username + '-exp', uuid: u.uuid, flow: '' }));
+  }
+  const protocol = expCfg.protocol === 'vmess' ? 'vmess' : 'vless';
+  const inbound = withTfo({
+    type: protocol,
+    tag: `${protocol}-experimental-in`,
     listen: '127.0.0.1',
     listen_port: 23956,
-    users: expUsers,
-    tcp_fast_open: true
+    users: expUsers
   });
+  if (expCfg.network === 'ws') {
+    inbound.transport = { type: 'ws', path: expCfg.ws_path || '/vpn' };
+  }
+  inbounds.push(inbound);
 }
 
 const cfg = {
