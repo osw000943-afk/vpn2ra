@@ -98,7 +98,7 @@ async function main() {
   check('WS upgrade handler accepts configured ws_path', /wsPrefixes\.some/.test(server) && /control\.ws_path/.test(server));
   check('cookie_secure uses nullish coalescing', /TIKTUNNEL_COOKIE_SECURE \?\? fileControl\.cookie_secure \?\? 'auto'/.test(runtime));
   check('concurrent VPN lifecycle actions are rejected', /vpnActionPending/.test(server));
-  check('TCP fallback keeps TLS semantics', /security=tls&sni=\$\{encodeURIComponent\(ep\.sni \|\| ep\.host\)\}/.test(server));
+  check('TCP fallback keeps TLS semantics and applies custom SNI', /security=tls&sni=\$\{encodeURIComponent\(eff\.sni \|\| ep\.sni \|\| ep\.host\)\}/.test(server));
   check('oversized VLESS headers keep account attribution', /cap = HTTP_METHOD[\s\S]{0,120}1024/.test(mux) &&
     /headerBytes: 0 \}/.test(mux));
   check('quota reset clears exhausted in one statement', /ELSE 0 END WHERE id=\?/.test(dbCode));

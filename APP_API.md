@@ -155,6 +155,32 @@ Trả cấu hình để app tạo NetworkExtension. Ví dụ rút gọn:
 | `POST /api/friend/devices/register` | đăng ký device; Bearer không cần CSRF |
 | `GET /api/notifications` | thông báo quota/device mới |
 
+## 3.1. Cấu hình SNI / WebSocket phía client (v2.3.7)
+
+### `GET /api/vpn/connection-config`
+
+Trả `saved`, `effective`, `defaults`, `fields` (giá trị + nguồn `default|user|synced`), `validation`, `capabilities`. Các trường độc lập: `customSniEnabled`, `sni`, `tlsServerName`, `wsHost`, `httpHost`, `destinationDomain`, `dnsServer`, `alpn`, `tlsVerification`, `wsPath`.
+
+Nhóm phụ thuộc: `sni → tlsServerName, wsHost, httpHost`. Auto Sync chỉ ghi các trường phụ thuộc chưa được người dùng đặt riêng (`sources[field] !== 'user'`); `destinationDomain`, `dnsServer`, `alpn` và `wsPath` không bị ghi đè.
+
+### `PUT /api/vpn/connection-config`
+
+Body nhận các trường ở trên + `autoSync` + `sources`. Yêu cầu CSRF khi dùng cookie. Trả `400 invalid_connection_config` kèm `validation.errors` nếu: SNI rỗng khi bật Custom SNI, ALPN không hợp lệ, path không bắt đầu `/`, Shadowsocks nhận SNI, hoặc `tlsVerification=false`. Server **không** bao giờ tắt xác thực chứng chỉ để làm kết nối thành công.
+
+Cấu hình được lưu theo user và có hiệu lực ngay trong `GET /api/vpn/config` (URI + `full_tunnel`), `/api/friend/servers` và `/api/friend/profile`. Kết nối đang chạy chỉ đổi khi client reconnect.
+
+### `DELETE /api/vpn/connection-config`
+
+Xóa cấu hình đã lưu, trở về giá trị suy từ môi trường.
+
+### `POST /api/vpn/diagnostics/ws-domain`
+
+Body: `domain`, `port`, `tls`, `sni`, `wsHost`, `httpHost`, `wsPath`, `alpn`, `dnsServer`, `timeoutMs`. Chạy tuần tự DNS → TCP → TLS → HTTP Upgrade (101) → Internet Reachability. Mỗi stage trả `{ id, stage, code, status, description, fix, duration_ms, checked_at }`; HTTP 400/403/404/426/502 có mã riêng. `failure` cho biết stage/code/description/fix/timestamp của lỗi đầu tiên. Token trong path luôn bị che. Tunnel Initialization luôn `UNKNOWN` vì không thể chứng minh bằng handshake.
+
+### Trạng thái kết nối đã kiểm chứng
+
+`/api/vpn/status`, `/api/vpn/metrics` và `/api/friend/live` trả `connection_state`: `disconnected | connecting | establishing_tunnel | handshaking | connected | reconnecting | connection_failed`, kèm `cause` và `verified`. `connected` chỉ khi tunnel mở **và** có byte thật gần đây. `cause: internet_unreachable` phân biệt mất Internet đầu vào với lỗi VPN. Client nên dùng backoff lũy thừa có giới hạn (mặc định 5 lần, cap 30s) khi `reconnecting`.
+
 ## 4. Gợi ý cho app (hiệu năng & đúng dữ liệu)
 
 - Dùng Bearer cho mọi request; lưu token trong Keychain, không UserDefaults. refresh khi `401 invalid_refresh`/hết hạn.

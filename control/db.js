@@ -840,6 +840,27 @@ function setExperimentalConfig(patch) {
 }
 function getExperimentalEnabled() { return getExperimentalConfig().enabled === true; }
 
+function connectionConfigKey(userId) { return `connection_config:${Number(userId)}`; }
+function getConnectionConfig(userId) {
+  const raw = getSetting(connectionConfigKey(userId), null);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+function setConnectionConfig(userId, patch) {
+  const next = { ...getConnectionConfig(userId), ...(patch || {}) };
+  setSetting(connectionConfigKey(userId), JSON.stringify(next));
+  audit('user', 'connection_config_updated', String(userId), Object.keys(patch || {}).join(','));
+  return next;
+}
+function resetConnectionConfig(userId) {
+  db.prepare('DELETE FROM settings WHERE key = ?').run(connectionConfigKey(userId));
+  audit('user', 'connection_config_reset', String(userId), '');
+  return {};
+}
+
 function listExperimentalClients() {
   return stmt(`SELECT u.id, u.username, u.display_name, e.uuid FROM experimental_clients e JOIN users u ON u.id=e.user_id WHERE u.revoked_at IS NULL`).all();
 }
@@ -993,6 +1014,7 @@ module.exports = {
   addMetric, metrics, activeVpnUsers, listExperimentalClients, auditLogs,
   validDeviceId, normalizeDeviceMeta, upsertDevice, registerDevice, getDevice, touchDevice, addDeviceTraffic, setDeviceName, listDevices, adminDevices,
   getExperimentalClient, createExperimentalClient, getOrCreateExperimentalUuid, getExperimentalConfig, setExperimentalConfig, getExperimentalEnabled, DEFAULT_EXPERIMENTAL_CONFIG,
+  getConnectionConfig, setConnectionConfig, resetConnectionConfig,
   addSpeedTest, speedTests, adminSpeedTests, purgeSpeedTests, securityEvent, securityEvents,
   notify, notifications, unreadCount, markNotificationsRead, purgeNotifications
 };

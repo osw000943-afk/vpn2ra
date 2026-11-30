@@ -179,16 +179,6 @@ class TlsManager {
     return cb(null, this.context);
   }
 
-  secureContextFor(servername) {
-    if (!this.context) throw new Error('tls_not_ready');
-    if (!this.hostnameAllowed(servername)) {
-      const err = new Error(`sni_not_allowed:${servername || '(none)'}`);
-      err.code = 'SNI_NOT_ALLOWED';
-      throw err;
-    }
-    return this.context;
-  }
-
   status() {
     const info = this.info;
     return {

@@ -22,6 +22,9 @@ const tfo = require('./tfo');
 const mfa = require('./mfa');
 const { certificateInfo } = require('./tls');
 const { wsUpgradeProbe } = require('./ws-probe');
+const sniConfig = require('./sni-config');
+const connectionState = require('./connection-state');
+const { probeWsDomain } = require('./ws-domain-diagnostics');
 const { ROOT } = cdb;
 let packageVersion = '0.0.0';
 try {
@@ -311,6 +314,95 @@ function publicOrigin() {
   return `${scheme}://${host}${ep.port && ep.port !== defaultPort ? `:${ep.port}` : ''}`;
 }
 
+function endpointConnectionDefaults(ep, overrides = {}) {
+  return {
+    sni: ep.sni || '',
+    tlsServerName: ep.sni || '',
+    wsHost: ep.host || '',
+    httpHost: ep.host || '',
+    destinationDomain: ep.host || '',
+    dnsServer: '',
+    alpn: '',
+    wsPath: overrides.wsPath || ep.path || '',
+    tlsVerification: ep.tls === true
+  };
+}
+function effectiveConnectionConfig(userId, ep, overrides) {
+  return sniConfig.resolve(endpointConnectionDefaults(ep, overrides), cdb.getConnectionConfig(userId));
+}
+function connectionConfigResponse(userId, ep, overrides) {
+  const saved = cdb.getConnectionConfig(userId);
+  const effective = effectiveConnectionConfig(userId, ep, overrides);
+  const validation = sniConfig.validate(effective, {
+    tls: ep.tls === true,
+    network: ep.transport,
+    protocol: 'vless'
+  });
+  return {
+    ok: true,
+    transport: ep.transport,
+    tls: ep.tls === true,
+    network: ep.transport,
+    protocol: 'vless',
+    saved,
+    effective,
+    defaults: endpointConnectionDefaults(ep, overrides),
+    fields: sniConfig.describe(saved, endpointConnectionDefaults(ep, overrides)),
+    validation,
+    capabilities: {
+      sni: ep.tls === true,
+      wsHost: ep.transport === 'ws',
+      httpHost: ep.transport === 'ws',
+      wsPath: ep.transport === 'ws',
+      alpn: ep.tls === true,
+      tlsVerification: ep.tls === true,
+      dnsServer: true
+    },
+    note: 'Trường độc lập không bị ghi đè. Auto Sync chỉ cập nhật các trường phụ thuộc chưa được người dùng đặt riêng.'
+  };
+}
+
+let internetState = { ok: null, checked_at: 0, reason: 'unprobed' };
+function probeTcp(host, port, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    const socket = net.createConnection({ host, port });
+    const finish = (ok, reason) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { socket.destroy(); } catch {}
+      resolve({ ok, reason });
+    };
+    const timer = setTimeout(() => finish(false, 'timeout'), timeoutMs);
+    socket.once('connect', () => finish(true, 'connected'));
+    socket.once('error', (e) => finish(false, e.code || e.message));
+  });
+}
+async function refreshInternetState() {
+  const targets = (control.probe_endpoints || []).map((s) => String(s).split(':')).filter((p) => p.length >= 2);
+  const checks = await Promise.all(targets.slice(0, 3).map(async ([host, port]) =>
+    probeTcp(host, Number(port), 2500)));
+  internetState = {
+    ok: checks.length ? checks.some((c) => c.ok) : null,
+    checked_at: Date.now(),
+    reason: checks.length ? (checks.some((c) => c.ok) ? 'reachable' : checks[0].reason) : 'no_probe_endpoints'
+  };
+  return internetState;
+}
+function verifiedConnectionState(user) {
+  const stats = liveStats(user);
+  return connectionState.derive({
+    desired: accountReady(user) === true,
+    wsOpen: stats.tunnel_open === true,
+    bytesObserved: stats.used_bytes !== null && Number(stats.used_bytes) > 0,
+    lastTrafficAt: stats.last_traffic_at ? Date.parse(stats.last_traffic_at) : 0,
+    internetReachable: internetState.ok,
+    freshMs: 10000,
+    staleMs: 60000
+  });
+}
+
 const endpointCheckCache = new Map();
 function isPrivateOrLocalHost(host) {
   const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
@@ -374,24 +466,28 @@ function vlessUri(u, deviceId = null, opts = {}) {
   // refused when strict public-endpoint mode is on (the deployed default).
   if (!ep.host) return null;
   if (control.require_public_endpoint && isPrivateOrLocalHost(ep.host)) return null;
-  const server = opts.server || ep.host;
+  const eff = effectiveConnectionConfig(u.id, ep, { wsPath: s.path });
+  const server = opts.server || eff.destinationDomain || ep.host;
   if (ep.transport === 'tcp') {
     // A TLS-only mux needs TLS even on the raw TCP fallback path.
     const security = ep.tls
-      ? `security=tls&sni=${encodeURIComponent(ep.sni || ep.host)}`
+      ? `security=tls&sni=${encodeURIComponent(eff.sni || ep.sni || ep.host)}`
       : 'security=none';
-    return `vless://${v.uuid}@${server}:${ep.port}?encryption=none&flow=none&type=tcp&${security}#${name}`;
+    const alpnPart = ep.tls && eff.alpn ? `&alpn=${encodeURIComponent(eff.alpn)}` : '';
+    return `vless://${v.uuid}@${server}:${ep.port}?encryption=none&flow=none&type=tcp&${security}${alpnPart}#${name}`;
   }
-  const pathValue = s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : '');
+  const basePath = eff.wsPath || s.path;
+  const pathValue = basePath + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : '');
   const q = [
     'encryption=none',
     'flow=none',
     'type=ws',
     `path=${encodeURIComponent(pathValue)}`,
-    `host=${ep.host}`
+    `host=${encodeURIComponent(eff.wsHost || ep.host)}`
   ];
-  if (ep.tls) q.push('security=tls', `sni=${ep.sni}`);
+  if (ep.tls) q.push('security=tls', `sni=${encodeURIComponent(eff.sni || ep.sni)}`);
   else q.push('security=none');
+  if (ep.tls && eff.alpn) q.push(`alpn=${encodeURIComponent(eff.alpn)}`);
   return `vless://${v.uuid}@${server}:${ep.port}?${q.join('&')}#${name}`;
 }
 
@@ -438,8 +534,14 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
   const v = cdb.getVpnClient(u.id);
   const s = cdb.getSubscription(u.id);
   if (!v || !s) return null;
-  const ep = publicEndpoint();
+  const ep = clientEndpoint();
   const tcp = ep.transport === 'tcp';
+  const eff = effectiveConnectionConfig(u.id, ep, { wsPath: s.path });
+  const serverHost = eff.destinationDomain || ep.host;
+  const tlsObject = ep.tls
+    ? { enabled: true, server_name: eff.tlsServerName || eff.sni || ep.sni,
+        ...(eff.alpn ? { alpn: String(eff.alpn).split(',').map((x) => x.trim()).filter(Boolean) } : {}) }
+    : null;
   // The remote client OS is unknown from the server, so "auto" deliberately
   // leaves TFO out. It can be requested per profile (?tfo=1) or enabled for all
   // generated profiles with client_tfo_mode=on. sing-box falls back to a normal
@@ -450,35 +552,40 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
   const outbound = tcp
     ? {
         type: 'vless', tag: 'proxy',
-        server: ep.host, server_port: ep.port,
+        server: serverHost, server_port: ep.port,
         uuid: v.uuid, flow: '', packet_encoding: 'xudp', domain_resolver: 'local-dns',
+        ...(tlsObject ? { tls: tlsObject } : {}),
         ...tfoFields
       }
     : {
         type: 'vless', tag: 'proxy',
-        server: ep.host, server_port: ep.port,
+        server: serverHost, server_port: ep.port,
         uuid: v.uuid, flow: '', packet_encoding: 'xudp', domain_resolver: 'local-dns',
         transport: {
           type: 'ws',
-          path: s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
-          headers: { Host: ep.host }
+          path: (eff.wsPath || s.path) + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
+          headers: { Host: eff.wsHost || ep.host }
         },
-        ...(ep.tls ? { tls: { enabled: true, server_name: ep.sni } } : {}),
+        ...(tlsObject ? { tls: tlsObject } : {}),
         ...tfoFields
       };
+  const dnsServers = [
+    { type: 'https', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' },
+    { type: 'https', tag: 'remote-dns-2', server: '8.8.8.8', detour: 'proxy' },
+    { type: 'local', tag: 'local-dns' }
+  ];
+  if (eff.dnsServer) {
+    dnsServers.unshift({ type: 'udp', tag: 'user-dns', server: String(eff.dnsServer), detour: 'proxy' });
+  }
   const config = {
     log: { level: 'warn', timestamp: true },
     dns: {
-      servers: [
-        { type: 'https', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' },
-        { type: 'https', tag: 'remote-dns-2', server: '8.8.8.8', detour: 'proxy' },
-        { type: 'local', tag: 'local-dns' }
-      ],
+      servers: dnsServers,
       rules: [
-        { domain: [publicEndpoint().host, publicEndpoint().sni].filter(Boolean), server: 'local-dns' },
+        { domain: [serverHost, eff.sni].filter(Boolean), server: 'local-dns' },
         { domain_suffix: ['.local', '.lan', '.internal'], server: 'local-dns' }
       ],
-      final: 'remote-dns'
+      final: eff.dnsServer ? 'user-dns' : 'remote-dns'
     },
     inbounds: [
       {
@@ -528,25 +635,32 @@ function buildGamingProfile(u, deviceId = null, opts = {}) {
   const v = cdb.getVpnClient(u.id);
   const s = cdb.getSubscription(u.id);
   if (!v || !s) return null;
-  const ep = publicEndpoint();
+  const ep = clientEndpoint();
   const tcp = ep.transport === 'tcp';
+  const eff = effectiveConnectionConfig(u.id, ep, { wsPath: s.path });
   const enableTfo = opts.tfo === true
     || (opts.tfo === undefined && String(control.client_tfo_mode || 'auto').toLowerCase() === 'on');
   const outbound = {
     type: 'vless', tag: 'gaming-proxy',
-    server: ep.host, server_port: ep.port,
+    server: eff.destinationDomain || ep.host, server_port: ep.port,
     uuid: v.uuid, flow: '',
     packet_encoding: 'xudp',
     domain_resolver: 'local-dns',
     ...(enableTfo ? { tcp_fast_open: true } : {})
   };
+  if (ep.tls) {
+    outbound.tls = {
+      enabled: true,
+      server_name: eff.tlsServerName || eff.sni || ep.sni,
+      ...(eff.alpn ? { alpn: String(eff.alpn).split(',').map((x) => x.trim()).filter(Boolean) } : {})
+    };
+  }
   if (!tcp) {
     outbound.transport = {
       type: 'ws',
-      path: s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
-      headers: { Host: ep.host }
+      path: (eff.wsPath || s.path) + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
+      headers: { Host: eff.wsHost || ep.host }
     };
-    if (ep.tls) outbound.tls = { enabled: true, server_name: ep.sni };
   }
   const config = {
     log: { level: 'warn', timestamp: true },
@@ -725,6 +839,17 @@ app.get('/config-export/:file', (req, reply) => {
   return reply.header('Cache-Control', 'no-store, max-age=0')
     .type('application/javascript; charset=utf-8').send(body);
 });
+const SHARED_MODULE_FILES = new Set(['sni-config.js', 'connection-state.js']);
+app.get('/shared/:file', (req, reply) => {
+  if (!control.webEnabled) return reply.code(404).send({ ok: false, error: 'web_disabled' });
+  const name = String(req.params.file || '');
+  if (!SHARED_MODULE_FILES.has(name)) return reply.code(404).send({ ok: false, error: 'not_found' });
+  let body;
+  try { body = fs.readFileSync(path.join(ROOT, 'control', name)); }
+  catch { return reply.code(404).send({ ok: false, error: 'not_found' }); }
+  return reply.header('Cache-Control', 'no-store, max-age=0')
+    .type('application/javascript; charset=utf-8').send(body);
+});
 app.get('/health', async () => ({
   ok: true,
   service: 'tiktunnel-control',
@@ -764,6 +889,8 @@ app.get('/api', async () => ({
     config: 'GET /api/vpn/config',
     status: 'GET /api/vpn/status',
     metrics: 'GET /api/vpn/metrics',
+    connection_config: 'GET,PUT,DELETE /api/vpn/connection-config',
+    ws_domain_diagnostics: 'POST /api/vpn/diagnostics/ws-domain',
     import: 'GET /api/friend/import',
     live: 'GET /api/friend/live',
     ping: 'GET /api/net/ping',
@@ -1608,6 +1735,7 @@ function parseVlessConfig(uri) {
     security: q.get('security') || 'none',
     sni: q.get('sni') || '',
     host: q.get('host') || '',
+    alpn: q.get('alpn') || '',
     path: q.get('path') || '',
     flow: q.get('flow') || '',
     name: decodeURIComponent((parsed.hash || '').slice(1) || ''),
@@ -1643,6 +1771,9 @@ app.get('/api/vpn/config', async (req, reply) => {
     server_type: serverType,
     full_tunnel: profile ? profile.config : null,
     profile_meta: profile ? profile.meta : null,
+    connection_config: connectionConfigResponse(u.id, publicEndpoint(), {
+      wsPath: sub?.path || publicEndpoint().path
+    }),
     endpoint_check: sub ? await checkPublicEndpoint(sub.token, cdb.getVpnClient(u.id)?.uuid) : null,
     mode: control.publicTransport
   });
@@ -1662,10 +1793,12 @@ app.get('/api/vpn/status', async (req, reply) => {
     account_ready: accountReady(u),
     config_ready: !!(vlessUri(u) && sub),
     tunnel_active: stats.active,
+    connection_state: verifiedConnectionState(u),
     last_traffic_at: stats.last_traffic_at,
     transport_observed: stats.transport_observed,
     used_bytes: stats.used_bytes,
     remaining_bytes: stats.remaining_bytes,
+    internet_reachable: internetState.ok,
     mode: control.publicTransport,
     public_endpoint: publicEndpointString(),
     server_time: new Date().toISOString()
@@ -1698,6 +1831,8 @@ app.get('/api/vpn/metrics', async (req, reply) => {
     scope: 'server_observed',
     active: stats.active,
     tunnel_open: stats.tunnel_open,
+    connection_state: verifiedConnectionState(u),
+    internet_reachable: internetState.ok,
     last_traffic_at: stats.last_traffic_at,
     used_upload: usedUpload,
     used_download: usedDownload,
@@ -1724,6 +1859,80 @@ app.get('/api/vpn/metrics', async (req, reply) => {
     note: 'Server-side byte counts are authoritative for quota. Bitrate is measured from recorded traffic windows, not simulated. iOS tunnel CPU/memory and packet loss are not observable here; use local TunnelMetrics on the device.'
   });
 });
+
+app.get('/api/vpn/connection-config', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  const sub = cdb.getSubscription(a.user.id);
+  return reply.header('Cache-Control', 'no-store').send(
+    connectionConfigResponse(a.user.id, publicEndpoint(), { wsPath: sub?.path || publicEndpoint().path }));
+});
+
+app.put('/api/vpn/connection-config', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  if (!csrfOk(req, a)) return reply.code(403).send({ ok: false, error: 'csrf_failed' });
+  if (rateLimited(req, 'connection_config_write', 20, 60000)) {
+    return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const allowed = [...sniConfig.FIELDS, 'autoSync', 'sources'];
+  const patch = {};
+  for (const key of allowed) if (body[key] !== undefined) patch[key] = body[key];
+  patch.tlsVerification = body.tlsVerification !== false;
+  const merged = sniConfig.normalizeSaved({ ...cdb.getConnectionConfig(a.user.id), ...patch });
+  const applied = sniConfig.applySync(merged, patch.autoSync === undefined ? {} : { autoSync: patch.autoSync !== false });
+  const ep = publicEndpoint();
+  const sub = cdb.getSubscription(a.user.id);
+  const validation = sniConfig.validate(applied, { tls: ep.tls === true, network: ep.transport, protocol: 'vless' });
+  if (!validation.ok) return reply.code(400).send({ ok: false, error: 'invalid_connection_config', validation });
+  cdb.setConnectionConfig(a.user.id, applied);
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true, validation,
+    ...connectionConfigResponse(a.user.id, ep, { wsPath: sub?.path || ep.path }),
+    applied_to: ['/api/vpn/config', '/api/vpn/config.full_tunnel', '/api/friend/servers', '/api/friend/profile'],
+    note: 'Cấu hình có hiệu lực ngay khi client lấy cấu hình mới. Kết nối đang chạy không đổi cho đến khi client reconnect.'
+  });
+});
+
+app.delete('/api/vpn/connection-config', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  if (!csrfOk(req, a)) return reply.code(403).send({ ok: false, error: 'csrf_failed' });
+  cdb.resetConnectionConfig(a.user.id);
+  const ep = publicEndpoint();
+  const sub = cdb.getSubscription(a.user.id);
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true, ...connectionConfigResponse(a.user.id, ep, { wsPath: sub?.path || ep.path })
+  });
+});
+
+app.post('/api/vpn/diagnostics/ws-domain', async (req, reply) => {
+  const a = guard(req, reply, 'friend'); if (!a) return;
+  if (!csrfOk(req, a)) return reply.code(403).send({ ok: false, error: 'csrf_failed' });
+  if (rateLimited(req, 'ws_domain_diagnostic', 6, 60000)) {
+    return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const ep = publicEndpoint();
+  const sub = cdb.getSubscription(a.user.id);
+  const eff = effectiveConnectionConfig(a.user.id, ep, { wsPath: sub?.path || ep.path });
+  const input = {
+    domain: String(body.domain || eff.destinationDomain || '').trim().slice(0, 253),
+    port: Number(body.port || ep.port) || ep.port,
+    tls: body.tls === undefined ? ep.tls === true : body.tls !== false,
+    sni: String(body.sni || eff.sni || '').trim().slice(0, 253),
+    wsHost: String(body.wsHost || eff.wsHost || '').trim().slice(0, 253),
+    httpHost: String(body.httpHost || eff.httpHost || '').trim().slice(0, 253),
+    wsPath: String(body.wsPath || eff.wsPath || '/').trim().slice(0, 512),
+    alpn: String(body.alpn || eff.alpn || '').trim().slice(0, 128),
+    dnsServer: String(body.dnsServer || eff.dnsServer || '').trim().slice(0, 253),
+    tlsVerification: true,
+    timeoutMs: Math.max(500, Math.min(15000, Number(body.timeoutMs) || 6000))
+  };
+  const result = await probeWsDomain(input);
+  cdb.securityEvent(a.role, 'ws_domain_diagnostic', String(a.user.id), clientIp(req),
+    result.ok ? 'pass' : result.failure?.code || 'failed');
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ...result });
+});
+
 app.get('/api/friend/import', async (req, reply) => {
   if (req.query && req.query.branch === 'experimental') return experimentalImportHandler(req, reply);
   const a = guard(req, reply, 'friend'); if (!a) return;
@@ -2011,7 +2220,7 @@ app.get('/api/friend/live', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const fresh = cdb.getUser(a.user.id) || a.user;
   return reply.header('Cache-Control', 'no-store').send({ ok: true, ts: new Date().toISOString(),
-    quota_bytes: fresh.quota_bytes, ...liveStats(fresh) });
+    quota_bytes: fresh.quota_bytes, ...liveStats(fresh), connection_state: verifiedConnectionState(fresh) });
 });
 app.get('/api/friend/subscription', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
@@ -2471,6 +2680,7 @@ app.get('/api/friend/stream', async (req, reply) => {
     const u = cdb.getUser(sesh.user_id);
     if (!u || u.revoked_at || u.enabled !== 1) return { gone: true, reason: 'account_unavailable' };
     const live = liveStats(u);
+    live.connection_state = verifiedConnectionState(u);
     return {
       ts: new Date().toISOString(),
       live,
@@ -3238,9 +3448,12 @@ async function main() {
   // public mux forwards the handshake to this app, which is not listening yet.
   await app.listen({ host: control.appHost, port: control.internalPort });
   await refreshWsCapability();
+  await refreshInternetState();
+  setInterval(() => { refreshInternetState().catch(() => {}); }, 30000).unref();
   if (wsCapability.ok === false) {
     process.stdout.write(`public WS upgrade unavailable (${wsCapability.reason}); client configs will use VLESS TCP\n`);
   }
+  setTimeout(() => { refreshWsCapability().catch(() => {}); }, 3000).unref();
   setInterval(() => { refreshWsCapability().catch(() => {}); }, 60000).unref();
   process.stdout.write(`tiktunnel-control listening on ${control.appHost}:${control.internalPort} public=${control.appPort} mode=${control.publicTransport}\n`);
   sampleSystemRates();

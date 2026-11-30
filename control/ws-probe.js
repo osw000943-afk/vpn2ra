@@ -18,7 +18,7 @@ function wsUpgradeProbe(origin, path, timeoutMs = 4000) {
     try {
       // 101 arrives as an 'upgrade' event, never as a 'response'.
       const mod = origin.startsWith('https://') ? https : http;
-      req = mod.request(`${origin}${path}`, { method: 'GET', headers, timeout: Math.min(3000, timeoutMs - 500) },
+      req = mod.request(`${origin}${path}`, { method: 'GET', headers, timeout: Math.min(3000, timeoutMs - 500), autoSelectFamily: true },
         (res) => { res.resume(); finish({ ok: false, status: res.statusCode, reason: `http_${res.statusCode}` }); });
     } catch (e) { finish({ ok: false, reason: e.code || e.message }); return; }
     req.on('upgrade', (res, socket) => {

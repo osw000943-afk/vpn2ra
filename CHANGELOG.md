@@ -1,5 +1,29 @@
 # CHANGELOG.md
 
+## 2.3.7 — SNI có cấu trúc, đồng bộ theo nhóm, WebSocket domain và trạng thái kiểm chứng
+
+### Added
+- `control/sni-config.js`: model cấu hình dùng chung server/browser với 10 trường độc lập, nguồn giá trị (`default|user|synced`), nhóm phụ thuộc `sni → tlsServerName/wsHost/httpHost`, Basic/Advanced, Auto Sync có thể tắt, validation (ALPN, path, SNI rỗng, Shadowsocks, TLS verification luôn bắt buộc). IP được phép cho WS/HTTP Host nhưng không cho TLS SNI.
+- `control/connection-state.js`: 7 trạng thái (`disconnected … connection_failed`), `verified` chỉ khi có byte thật, phân biệt `internet_unreachable`, backoff lũy thừa capped có giới hạn số lần (không reconnect vô hạn).
+- `control/ws-domain-diagnostics.js`: probe DNS (server DNS tùy chọn) → TCP → TLS (xác thực chứng chỉ, ALPN) → HTTP Upgrade → Internet, với error code/stage/fix/timestamp, xử lý riêng 400/403/404/426/502, che token trong path.
+- API: `GET/PUT/DELETE /api/vpn/connection-config`, `POST /api/vpn/diagnostics/ws-domain`; `connection_state` + `internet_reachable` trong `/api/vpn/status`, `/api/vpn/metrics`, `/api/friend/live` và SSE. Cấu hình user được lưu trong SQLite và áp dụng vào URI, full-tunnel profile, gaming profile, servers/profile API.
+- Tab **Kết nối** (friend) với các mục Connection / Server / Protocol / SNI & TLS / WebSocket / DNS / Advanced / Diagnostics, hiển thị nguồn từng trường và tự khôi phục có backoff khi chuyển Wi-Fi/4G/5G.
+- `tests/sni-config-test.js` (54 checks) và script `npm run test:sni`.
+
+### Fixed
+- Custom SNI giờ áp dụng vào engine (`vlessUri`, `tls.server_name`, `headers.Host`, DNS rule), không chỉ trên giao diện.
+- Fallback TCP trên full-tunnel profile đồng bộ TLS/SNI với URI; profile dùng cùng endpoint capability-aware.
+- Probe WS lúc startup bị mux chưa listen → fallback TCP nhầm; thêm re-probe sau 3s. Probe dùng `autoSelectFamily` để tránh `ECONNREFUSED` khi hostname phân giải IPv6 trong khi mux chỉ bind IPv4.
+- Xóa `secureContextFor()` trong `control/tls.js` (dead code).
+
+### Changed
+- Design System: token spacing/typography/radius/elevation/state tint/chart màu cho cả dark và light; chart Chart.js đọc token thay vì hex cứng; pill có thêm trạng thái info/neutral.
+
+### Verified
+- `npm run test:all`: **447 checks PASS, 0 FAIL** (13 suite).
+- TLS/WSS thật với cert TEST ONLY: custom SNI `localhost`, WS/HTTP Host `127.0.0.1`, destination `127.0.0.1` → URI `type=ws&sni=localhost&host=127.0.0.1@127.0.0.1`, `tls.server_name` và `headers.Host` đúng; upgrade trả `101`; diagnostics phân loại 400/403/404/426/502 bằng server probe cục bộ.
+- Production domain/certificate và thiết bị iOS ngoài workspace vẫn chưa kiểm chứng.
+
 ## 2.3.6 — Hoàn thiện: sửa lỗi ẩn, ổn định kết nối và giao diện
 
 ### Fixed (critical)

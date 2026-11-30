@@ -62,6 +62,16 @@ function speedText(n) {
   return v.toFixed(v >= 100 ? 0 : 1) + ' ' + units[i];
 }
 function mbpsText(n) { return Number(n || 0).toFixed(n >= 100 ? 0 : 1); }
+function chartColors() {
+  const s = getComputedStyle(document.documentElement);
+  const get = (k, fallback) => (s.getPropertyValue(k).trim() || fallback);
+  return {
+    a: get('--chart-a', '#4f8cff'),
+    b: get('--chart-b', '#35d399'),
+    grid: get('--chart-grid', '#25344a66'),
+    tick: get('--chart-tick', '#8798ad')
+  };
+}
 function copy(text) {
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(() => toast('Đã copy')).catch(() => toast('Copy thất bại'));
@@ -84,7 +94,7 @@ function randomId() {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
-const CLIENT_VERSION = '2.3.6';
+const CLIENT_VERSION = '2.3.7';
 function deviceId() {
   let id = localStorage.getItem('tiktunnel_device_id');
   if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
@@ -137,6 +147,12 @@ function statusPill(status) {
   const [cls, label] = map[status] || map.unknown;
   return `<span class="pill ${cls}">${label}</span>`;
 }
+function connectionPill(st, l = {}) {
+  if (!st) return `<span class="pill ${l.active ? 'ok' : l.tunnel_open ? 'warn' : ''}" id="ov-status">${l.active ? 'Đang truyền dữ liệu' : l.tunnel_open ? 'Đã mở tunnel, chưa có traffic' : 'Không có lưu lượng VPN'}</span>`;
+  const cls = st.state === 'connected' ? 'ok' : st.state === 'connection_failed' ? 'bad'
+    : st.state === 'reconnecting' ? 'warn' : 'info';
+  return `<span class="pill ${cls}" id="ov-status" title="${esc(st.cause || '')}">${esc(st.label)}</span>`;
+}
 function modal(title, body, confirmText, onConfirm) {
   const wrap = document.createElement('div');
   wrap.className = 'modal-backdrop';
@@ -148,7 +164,7 @@ function modal(title, body, confirmText, onConfirm) {
   wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
 }
 const TAB_META = {
-  'Overview': ['◈', 'Tổng quan'], 'Data Usage': ['▤', 'Dung lượng'], 'Routing': ['⇄', 'Định tuyến'],
+  'Overview': ['◈', 'Tổng quan'], 'Connection': ['⟡', 'Kết nối'], 'Data Usage': ['▤', 'Dung lượng'], 'Routing': ['⇄', 'Định tuyến'],
   'Network Test': ['⚡', 'Đo tốc độ'], 'Diagnostics': ['◎', 'Chẩn đoán'], 'Devices': ['▣', 'Thiết bị'],
   'Research': ['◐', 'Nghiên cứu'], 'Shadowrocket': ['⇩', 'Shadowrocket'], 'Experimental': ['✦', 'Thử nghiệm'],
   'Settings': ['⚙', 'Cài đặt'], 'Users': ['♙', 'Tài khoản'], 'Quota': ['◫', 'Hạn mức'],
@@ -345,13 +361,14 @@ function setGauge(mbps, label = '') {
 function liveChart(id, labels) {
   const el = document.getElementById(id);
   if (!el || !window.Chart) return null;
+  const c = chartColors();
   return new Chart(el, { type: 'line', data: { labels: [], datasets: (labels || [
-    { label: 'Download', color: '#4f8cff' }, { label: 'Upload', color: '#35d399' }
+    { label: 'Download', color: c.a }, { label: 'Upload', color: c.b }
   ]).map(x => ({ label: x.label, data: [], borderColor: x.color, backgroundColor: x.color + '22', tension: .32, pointRadius: 0, borderWidth: 2, fill: false })) },
     options: { responsive: true, animation: false, interaction: { intersect: false },
       plugins: { legend: { display: false } },
-      scales: { x: { grid: { display: false }, ticks: { color: '#8798ad', maxTicksLimit: 6 } },
-        y: { beginAtZero: true, grid: { color: '#25344a66' }, ticks: { color: '#8798ad' } } } } });
+      scales: { x: { grid: { display: false }, ticks: { color: c.tick, maxTicksLimit: 6 } },
+        y: { beginAtZero: true, grid: { color: c.grid }, ticks: { color: c.tick } } } } });
 }
 function pushLiveChart(chart, values, max = 45, label = '') {
   if (!chart) return;
@@ -526,6 +543,219 @@ async function diagnosticsTab() {
     } };
 }
 
+async function connection() {
+  const model = window.TikTunnelSniConfig;
+  if (!model) return { html: errorState('Module cấu hình SNI chưa tải.') };
+  const [cfgRes, statusRes] = await Promise.all([
+    api('/api/vpn/connection-config'),
+    api('/api/vpn/status').catch(() => ({ data: null }))
+  ]);
+  if (!cfgRes.ok) return { html: errorState('Không tải được cấu hình kết nối.') };
+  const payload = cfgRes.data;
+  const capabilities = payload.capabilities || {};
+  let saved = model.normalizeSaved(payload.saved || {});
+  let viewMode = 'basic';
+  let lastDiag = null;
+
+  function labelFor(k) { return (model.FIELD_META.find((f) => f.key === k) || {}).label || k; }
+  function sourceLabel(s) { return s === 'synced' ? 'đồng bộ' : s === 'user' ? 'độc lập' : 'mặc định'; }
+  function stateBlock(st) {
+    const s = st || { state: 'disconnected', label: 'Disconnected', cause: null, verified: false };
+    const cls = s.state === 'connected' ? 'ok' : s.state === 'connection_failed' ? 'bad'
+      : s.state === 'reconnecting' ? 'warn' : 'info';
+    return `<div class="conn-state" data-state="${esc(s.state)}"><span class="state-dot"></span>
+      <b>${esc(s.label)}</b><span class="pill ${cls}">${s.verified ? 'đã kiểm chứng' : 'chưa kiểm chứng'}</span>
+      ${s.cause ? `<span class="sub">${esc(s.cause)}</span>` : ''}</div>`;
+  }
+  function fieldRow(key, opts = {}) {
+    const meta = model.FIELD_META.find((f) => f.key === key) || { label: labelFor(key), type: 'host' };
+    const value = saved[key] ?? '';
+    const src = saved.sources?.[key] || (value ? 'user' : 'default');
+    const disabled = opts.disabled === true;
+    const control = meta.type === 'boolean'
+      ? `<label class="row" style="color:var(--fg);font-size:var(--fs-md)"><input type="checkbox" data-field="${key}" ${value === true ? 'checked' : ''} ${disabled ? 'disabled' : ''} style="width:auto"> Bật</label>`
+      : `<input data-field="${key}" value="${esc(value)}" placeholder="${opts.placeholder || ''}" ${disabled ? 'disabled' : ''}>`;
+    return `<div class="field-row"><div class="row-head"><label>${esc(meta.label)}</label>
+      <span class="source-tag ${src}">${sourceLabel(src)}${meta.dependsOn?.length ? ` · phụ thuộc ${esc(meta.dependsOn.join(', '))}` : ''}</span></div>
+      ${control}</div>`;
+  }
+  function validationBlock(v) {
+    if (!v) return '';
+    const items = [
+      ...v.errors.map((e) => `<div class="diag-stage" data-status="FAIL"><span class="diag-code">${esc(e.code)}</span><p>${esc(e.description)}</p></div>`),
+      ...v.warnings.map((w) => `<div class="diag-stage" data-status="WARNING"><span class="diag-code">${esc(w.code)}</span><p>${esc(w.description)}</p></div>`)
+    ];
+    return items.length ? `<div class="field-list">${items.join('')}</div>`
+      : '<p class="sub">Cấu hình hợp lệ với transport hiện tại.</p>';
+  }
+  function diagBlock() {
+    if (!lastDiag) return '<p class="sub">Chưa chạy kiểm tra. Chạy để phân biệt DNS, TLS, WebSocket và lỗi máy chủ.</p>';
+    const rows = lastDiag.stages.map((s) => `<div class="diag-stage" data-status="${esc(s.status)}">
+      <div class="row" style="justify-content:space-between"><b>${esc(s.label)}</b><span class="pill ${s.status === 'PASS' ? 'ok' : s.status === 'FAIL' ? 'bad' : 'warn'}">${esc(s.status)}</span></div>
+      <div class="diag-code">${esc(s.code)} · ${esc(s.stage)} · ${s.duration_ms} ms · ${esc((s.checked_at || '').slice(11, 19))}</div>
+      ${s.description ? `<p>${esc(s.description)}</p>` : ''}
+      ${s.fix ? `<p class="sub">Gợi ý: ${esc(s.fix)}</p>` : ''}
+      ${s.detail ? `<p class="mono">${esc(s.detail)}</p>` : ''}</div>`).join('');
+    return `<div class="field-list">${rows}</div>
+      ${lastDiag.failure ? `<p class="sub warn-note">Lỗi đầu tiên: <span class="diag-code">${esc(lastDiag.failure.code)}</span> tại ${esc(lastDiag.failure.stage)} — ${esc(lastDiag.failure.timestamp)}</p>` : ''}`;
+  }
+  function render() {
+    const eff = model.resolve(payload.defaults || {}, saved);
+    const validation = model.validate(eff, {
+      tls: payload.tls === true, network: payload.network, protocol: payload.protocol || 'vless'
+    });
+    const st = statusRes.data?.connection_state;
+    const adv = viewMode === 'advanced';
+    const body = document.getElementById('conn-body');
+    if (!body) return;
+    body.innerHTML = `
+      <div class="card"><h2>Connection</h2>${stateBlock(st)}
+        <div class="conn-meta">
+          <div class="live-item"><span>Trạng thái thực</span><b>${st?.verified ? 'Có byte đi qua' : 'Chưa kiểm chứng'}</b></div>
+          <div class="live-item"><span>Lần cuối có traffic</span><b>${esc(statusRes.data?.last_traffic_at || '—')}</b></div>
+          <div class="live-item"><span>Internet đầu vào</span><b>${statusRes.data?.internet_reachable === null ? '—' : statusRes.data?.internet_reachable ? 'Có' : 'Mất'}</b></div>
+          <div class="live-item"><span>Transport</span><b>${esc(payload.transport || '—')}</b></div>
+        </div>
+        <p class="sub">Trạng thái chỉ báo Connected khi có byte thật đi qua tunnel. Network Extension bật nhưng không truyền dữ liệu sẽ hiển thị Establishing Tunnel hoặc Reconnecting.</p></div>
+      <div class="section-grid">
+        <div class="card"><h2>Server</h2><div class="field-list">${fieldRow('destinationDomain', { placeholder: payload.defaults?.destinationDomain || '' })}</div>
+          <p class="sub">Destination Domain độc lập với SNI. Thay đổi SNI không ghi đè trường này.</p></div>
+        <div class="card"><h2>Protocol</h2><div class="row"><span class="pill info">${esc(payload.protocol || 'VLESS')}</span>
+          <span class="pill ${payload.tls ? 'ok' : 'neutral'}">TLS ${payload.tls ? 'on' : 'off'}</span>
+          <span class="pill info">${esc(payload.network || 'tcp')}</span></div>
+          <p class="sub">${payload.tls ? 'SNI và ALPN có hiệu lực.' : 'TLS đang tắt: SNI/ALPN/TLS Verification không được dùng, không tự bật TLS.'}</p></div>
+      </div>
+      <div class="card"><div class="live-head"><h2>SNI & TLS</h2>
+        <div class="row"><div class="seg"><button data-mode="basic" class="${!adv ? 'active' : ''}">Basic</button><button data-mode="advanced" class="${adv ? 'active' : ''}">Advanced</button></div>
+        <div class="seg"><button data-sync="1" class="${saved.autoSync !== false ? 'active' : ''}">Auto Sync</button><button data-sync="0" class="${saved.autoSync === false ? 'active' : ''}">Thủ công</button></div></div></div>
+        <div class="field-list">
+          ${fieldRow('customSniEnabled')}
+          ${fieldRow('sni', { disabled: !saved.customSniEnabled, placeholder: payload.defaults?.sni || '' })}
+          ${adv ? fieldRow('tlsServerName', { placeholder: eff.sni }) : ''}
+          ${adv ? fieldRow('tlsVerification') : ''}
+          ${adv ? fieldRow('alpn', { placeholder: 'h2,http/1.1' }) : ''}
+        </div>
+        ${validationBlock(validation)}
+        <p class="sub">Auto Sync cập nhật TLS Server Name, WebSocket Host và HTTP Host theo SNI. Trường đã đặt riêng (độc lập) được giữ nguyên.</p></div>
+      <div class="section-grid">
+        <div class="card"><h2>WebSocket</h2><div class="field-list">
+          ${fieldRow('wsHost', { disabled: capabilities.wsHost === false, placeholder: payload.defaults?.wsHost || '' })}
+          ${adv ? fieldRow('httpHost', { disabled: capabilities.httpHost === false }) : ''}
+          ${adv ? fieldRow('wsPath', { disabled: capabilities.wsPath === false, placeholder: payload.defaults?.wsPath || '' }) : ''}
+        </div><p class="sub">${capabilities.wsHost ? 'HTTP Upgrade dùng Host header này.' : 'Transport hiện tại không dùng WebSocket.'}</p></div>
+        <div class="card"><h2>DNS</h2><div class="field-list">${fieldRow('dnsServer', { placeholder: '1.1.1.1' })}</div>
+          <p class="sub">DNS Server độc lập; dùng để phân giải domain đích. Kiểm tra DNS có thể chạy trong Diagnostics.</p></div>
+      </div>
+      <details class="adv card"><summary>Advanced Settings — hiệu giá trị đang dùng</summary>
+        <div class="field-list">${model.FIELDS.map((k) => `<div class="field-row"><div class="row-head"><label>${esc(labelFor(k))}</label>
+          <span class="source-tag ${eff.sources?.[k] || 'default'}">${sourceLabel(eff.sources?.[k] || 'default')}</span></div>
+          <div class="mono">${esc(String(eff[k] ?? '—'))}</div></div>`).join('')}</div></details>
+      <div class="card"><div class="live-head"><h2>Diagnostics</h2><span class="sub">DNS → TCP → TLS → HTTP Upgrade</span></div>
+        <div class="row" style="margin-top:10px"><button id="conn-test">Kiểm tra WebSocket Domain</button>
+        <button class="ghost" id="conn-save">Lưu cấu hình</button><button class="ghost" id="conn-reset">Về mặc định</button></div>
+        <div id="conn-diag">${diagBlock()}</div></div>`;
+    bind();
+  }
+  function bind() {
+    document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { viewMode = b.dataset.mode; render(); });
+    document.querySelectorAll('[data-sync]').forEach((b) => b.onclick = () => {
+      saved.autoSync = b.dataset.sync === '1';
+      saved = model.applySync(saved, { autoSync: saved.autoSync });
+      render();
+    });
+    document.querySelectorAll('[data-field]').forEach((el) => {
+      el.onchange = () => {
+        const key = el.dataset.field;
+        saved[key] = el.type === 'checkbox' ? el.checked : el.value.trim();
+        if (saved[key]) saved.sources[key] = 'user'; else delete saved.sources[key];
+        if (key === 'customSniEnabled' && saved[key]) saved.sources.sni = saved.sources.sni || 'user';
+        saved = model.applySync(saved, { autoSync: saved.autoSync });
+        render();
+      };
+    });
+    const save = document.getElementById('conn-save');
+    if (save) save.onclick = async () => {
+      const eff = model.resolve(payload.defaults || {}, saved);
+      const v = model.validate(eff, { tls: payload.tls === true, network: payload.network, protocol: payload.protocol || 'vless' });
+      if (!v.ok) { toast(v.errors[0].description); return; }
+      const original = save.textContent;
+      save.disabled = true; save.textContent = 'Đang lưu…';
+      try {
+        const r = await api('/api/vpn/connection-config', { method: 'PUT', body: saved });
+        if (!r.ok) throw new Error(r.data.error || 'Lưu thất bại');
+        saved = model.normalizeSaved(r.data.saved || saved);
+        payload.effective = r.data.effective;
+        payload.defaults = r.data.defaults || payload.defaults;
+        toast('Đã lưu và áp dụng cho cấu hình mới');
+      } catch (e) { toast(e.message); }
+      finally { save.disabled = false; save.textContent = original; render(); }
+    };
+    const reset = document.getElementById('conn-reset');
+    if (reset) reset.onclick = async () => {
+      try {
+        const r = await api('/api/vpn/connection-config', { method: 'DELETE' });
+        saved = model.normalizeSaved({});
+        toast('Đã về cấu hình mặc định');
+        render();
+      } catch (e) { toast(e.message); }
+    };
+    const test = document.getElementById('conn-test');
+    if (test) test.onclick = async () => {
+      const eff = model.resolve(payload.defaults || {}, saved);
+      const original = test.textContent;
+      test.disabled = true; test.textContent = 'Đang kiểm tra…';
+      try {
+        const r = await api('/api/vpn/diagnostics/ws-domain', { method: 'POST', body: {
+          domain: eff.destinationDomain, sni: eff.sni, wsHost: eff.wsHost, httpHost: eff.httpHost,
+          wsPath: eff.wsPath, alpn: eff.alpn, dnsServer: eff.dnsServer, tls: payload.tls === true
+        } });
+        if (!r.ok) throw new Error(r.data.error || 'Kiểm tra thất bại');
+        lastDiag = r.data;
+      } catch (e) { toast(e.message); }
+      finally { test.disabled = false; test.textContent = original; render(); }
+    };
+  }
+  function setupRecovery() {
+    const cs = window.TikTunnelConnectionState;
+    let attempt = 0;
+    let timer = null;
+    function schedule() {
+      const delay = cs.nextBackoff(attempt, { baseMs: 1000, capMs: 30000, maxAttempts: 5 });
+      if (delay === null) { toast('Đã đạt giới hạn thử lại; kiểm tra lại mạng'); return; }
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        try {
+          const r = await api('/api/vpn/status');
+          statusRes.data = r.data;
+          attempt = r.data.connection_state?.state === 'connected' || r.data.internet_reachable === true ? 0 : attempt + 1;
+          render();
+          if (attempt > 0) schedule();
+        } catch { attempt += 1; schedule(); render(); }
+      }, delay);
+    }
+    const onOffline = () => {
+      statusRes.data = { ...(statusRes.data || {}), internet_reachable: false,
+        connection_state: { state: 'connection_failed', label: 'Connection Failed', cause: 'internet_unreachable', verified: false } };
+      render();
+    };
+    const onOnline = () => { attempt = 0; schedule(); };
+    const onVisible = () => {
+      if (document.hidden) return;
+      api('/api/vpn/status').then((r) => { statusRes.data = r.data; render(); }).catch(() => {});
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisible);
+    panelCleanup = () => {
+      clearTimeout(timer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }
+  return { html: `<div id="conn-body"></div>`, after: () => { render(); setupRecovery(); } };
+}
+
 async function friendView() {
   let speed = { state: 'IDLE', abort: null, history: [], chart: null };
   const dev = deviceId();
@@ -538,7 +768,7 @@ async function friendView() {
     const pct = available && q > 0 ? Math.min(100, Number(l.used_bytes || 0) / q * 100) : 0;
     return { html: `<div class="card hero"><div><span class="sub">Xin chào,</span><h2>${esc(u.user.display_name)}</h2>
       <p class="sub">${u.user.enabled && !u.user.exhausted ? 'Tài khoản hoạt động' : 'Tài khoản tạm ngưng'}</p></div>
-      <span class="pill ${l.active ? 'ok' : l.tunnel_open ? 'warn' : ''}" id="ov-status">${l.active ? 'Đang truyền dữ liệu' : l.tunnel_open ? 'Đã mở tunnel, chưa có traffic' : 'Không có lưu lượng VPN'}</span></div>
+      ${connectionPill(l.connection_state, l)}</div>
       <div class="card"><div class="live-head"><h2>Dung lượng</h2><span class="sub" id="ov-quota-label">${q > 0 ? 'Có giới hạn' : 'Không giới hạn'}</span></div>
       <div class="quota-line"><span>Đã dùng <b id="ov-used">${bytesText(l.used_bytes, available)}</b></span><span class="sub">/ <span id="ov-quota-total">${q > 0 ? gb(q) : '∞'}</span></span></div>
       <div class="progress"><div class="progress-fill ${pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : ''}" id="ov-fill" style="width:${pct}%"></div></div>
@@ -546,7 +776,7 @@ async function friendView() {
       <div class="live-item"><span>Tải ↓</span><b id="ov-down">${rateText(l.down_bps, l.rate_available !== false)}</b></div>
       <div class="live-item"><span>Gửi ↑</span><b id="ov-up">${rateText(l.up_bps, l.rate_available !== false)}</b></div></div></div>
       <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ trực tiếp</h2><span class="sub" id="ov-updated">Cập nhật —</span>
-        <div class="chart-legend"><span><i class="legend-dot" style="background:#4f8cff"></i>Download</span><span><i class="legend-dot" style="background:#35d399"></i>Upload</span></div></div>
+        <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>Download</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>Upload</span></div></div>
       <canvas id="live-speed-chart" height="130"></canvas>
       <p class="sub">Cập nhật mỗi giây từ lưu lượng VPN thực trên máy chủ. Không phải tốc độ đo ngẫu nhiên hay tốc độ VPS.</p></div>
       <div class="grid"><div class="stat"><span>Username</span><b>${esc(u.user.username)}</b></div>
@@ -574,9 +804,17 @@ async function friendView() {
           if (fill) { fill.style.width = p + '%'; fill.className = 'progress-fill' + (p >= 90 ? ' danger' : p >= 75 ? ' warn' : ''); }
           const st = document.getElementById('ov-status');
           if (st) {
-            st.textContent = !available ? 'Không có dữ liệu đo lường'
-              : l.active ? 'Đang truyền dữ liệu' : l.tunnel_open ? 'Đã mở tunnel, chưa có traffic' : 'Không có lưu lượng VPN';
-            st.className = 'pill ' + (!available ? 'warn' : l.active ? 'ok' : l.tunnel_open ? 'warn' : '');
+            const cs = l.connection_state;
+            if (cs) {
+              st.textContent = cs.label;
+              st.className = 'pill ' + (cs.state === 'connected' ? 'ok' : cs.state === 'connection_failed' ? 'bad'
+                : cs.state === 'reconnecting' ? 'warn' : 'info');
+              st.title = cs.cause || '';
+            } else {
+              st.textContent = !available ? 'Không có dữ liệu đo lường'
+                : l.active ? 'Đang truyền dữ liệu' : l.tunnel_open ? 'Đã mở tunnel, chưa có traffic' : 'Không có lưu lượng VPN';
+              st.className = 'pill ' + (!available ? 'warn' : l.active ? 'ok' : l.tunnel_open ? 'warn' : '');
+            }
           }
           pushLiveChart(chart, [Number(l.down_bps || 0) / 1e6, Number(l.up_bps || 0) / 1e6], 45,
             ts ? fmtClock(ts) : '');
@@ -613,10 +851,11 @@ async function friendView() {
       </tbody></table></div>` : emptyState('Chưa có lịch sử đo tốc độ')}</div>`,
       after: () => {
         if (!pts.length || !window.Chart) return;
+        const c = chartColors();
         new Chart(document.getElementById('usage-chart'), { type: 'line', data: { labels: pts.map(p => p.ts.slice(5, 16)), datasets: [
-          { label: 'Download Mbps', data: pts.map(p => p.download_mbps), borderColor: '#2f81f7', tension: .3 },
-          { label: 'Upload Mbps', data: pts.map(p => p.upload_mbps), borderColor: '#3fb950', tension: .3 }
-        ] }, options: { responsive: true, plugins: { legend: { labels: { color: '#8ea1b5' } } }, scales: { x: { ticks: { color: '#8ea1b5' } }, y: { ticks: { color: '#8ea1b5' } } } } });
+          { label: 'Download Mbps', data: pts.map(p => p.download_mbps), borderColor: c.a, tension: .3 },
+          { label: 'Upload Mbps', data: pts.map(p => p.upload_mbps), borderColor: c.b, tension: .3 }
+        ] }, options: { responsive: true, plugins: { legend: { labels: { color: c.tick } } }, scales: { x: { ticks: { color: c.tick } }, y: { ticks: { color: c.tick } } } } });
       } };
   }
 
@@ -662,10 +901,11 @@ async function friendView() {
         : 'Direct: đo đường đi hiện tại của thiết bị tới endpoint TikTunnel (không đi qua tunnel nếu VPN đang tắt).';
     });
     if (window.Chart) {
+      const c = chartColors();
       speed.chart = new Chart(document.getElementById('speed-chart'), { type: 'line', data: { labels: [], datasets: [
-        { label: 'Download Mbps', data: [], borderColor: '#2f81f7', tension: .3, pointRadius: 0 },
-        { label: 'Upload Mbps', data: [], borderColor: '#3fb950', tension: .3, pointRadius: 0 }
-      ] }, options: { responsive: true, animation: false, plugins: { legend: { labels: { color: '#8ea1b5' } } }, scales: { x: { ticks: { color: '#8ea1b5' } }, y: { ticks: { color: '#8ea1b5' } } } } });
+        { label: 'Download Mbps', data: [], borderColor: c.a, tension: .3, pointRadius: 0 },
+        { label: 'Upload Mbps', data: [], borderColor: c.b, tension: .3, pointRadius: 0 }
+      ] }, options: { responsive: true, animation: false, plugins: { legend: { labels: { color: c.tick } } }, scales: { x: { ticks: { color: c.tick } }, y: { ticks: { color: c.tick } } } } });
     }
     document.getElementById('test-start').onclick = () => modal('Bắt đầu đo tốc độ',
       `<p>Bài test truyền <b>~7.5 MB</b> dữ liệu thật (6 MB tải + 1.5 MB gửi, gồm chunk khởi động) tới endpoint TikTunnel.</p>
@@ -1061,7 +1301,7 @@ async function friendView() {
       <canvas id="game-ping-chart" height="120"></canvas>
       <p class="sub" id="game-note">Kết quả là TCP connect từ máy chủ tới server game; không phải ICMP từ điện thoại.</p></div>`,
       after: () => {
-        chartRef.chart = liveChart('game-ping-chart', [{ label: 'Ping ms', color: '#8b5cf6' }]);
+        chartRef.chart = liveChart('game-ping-chart', [    { label: 'Ping ms', color: chartColors().a }]);
         const json = p.ok ? JSON.stringify(p.config, null, 2) : '';
         if (p.ok) {
           document.getElementById('dl-gaming').onclick = () => {
@@ -1181,7 +1421,7 @@ async function friendView() {
       <p class="sub">Số liệu nhà mạng là nguồn chuẩn; chênh lệch có thể do miễn cước, overhead, lệch giờ hoặc cửa sổ tính cước.</p></div>` };
   }
 
-  const friendBuilders = { 'Overview': overview, 'Data Usage': dataUsage, 'Routing': routing, 'Servers': servers, 'Gaming': gaming,
+  const friendBuilders = { 'Overview': overview, 'Connection': connection, 'Data Usage': dataUsage, 'Routing': routing, 'Servers': servers, 'Gaming': gaming,
     'Network Test': networkTest, 'Diagnostics': diagnosticsTab, 'Devices': devices, 'Research': researchTab,
     'Shadowrocket': shadowrocket, 'Experimental': experimental, 'Settings': settings };
   mount('Account', friendBuilders, 'Overview');
@@ -1313,7 +1553,7 @@ async function adminView() {
           <button class="ghost small" data-vpn-action="restart">Restart</button></div>
         <pre id="vpn-action-result" class="mono" style="white-space:pre-wrap;margin-top:10px">Chưa có thao tác.</pre></div>
       <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ máy chủ</h2><span class="sub" id="mon-updated">Cập nhật —</span>
-        <div class="chart-legend"><span><i class="legend-dot" style="background:#4f8cff"></i>Download</span><span><i class="legend-dot" style="background:#35d399"></i>Upload</span></div></div>
+        <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>Download</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>Upload</span></div></div>
       <canvas id="monitor-speed-chart" height="130"></canvas>
       <p class="sub">Tốc độ tính từ tổng byte thực đo trên máy chủ (traffic_usage) theo thời gian cập nhật, không phải số giả lập. Dùng tổng tích luỹ nên đóng kết nối không làm số liệu tụt lại.</p></div>`,
       after: () => {
