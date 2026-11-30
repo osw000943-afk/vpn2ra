@@ -177,11 +177,11 @@ async function main() {
   const coreConfig = writeConfig('transport-core.json', {
     log: { level: 'warn', output: path.join(RUNTIME, 'transport-core-stdout.log') },
     inbounds: [{
-      type: 'vless',
-      tag: 'vless-ws-in',
+      type: 'vmess',
+      tag: 'vmess-ws-in',
       listen: '127.0.0.1',
       listen_port: corePort,
-      users: [{ name: 'integration', uuid: UUID, flow: '' }],
+      users: [{ name: 'integration', uuid: UUID, alterId: 0 }],
       transport: { type: 'ws', path: '/vpn' }
     }],
     outbounds: [{ type: 'direct', tag: 'direct' }],
@@ -198,7 +198,7 @@ async function main() {
       tls_enabled: false, binary_mode: true, scope: 'all'
     });
     await startSingbox(coreConfig, corePort, 'core');
-    check('sing-box VLESS-WS core started', true, `127.0.0.1:${corePort}`);
+    check('sing-box VMess-WS core started', true, `127.0.0.1:${corePort}`);
 
     httpServer = http.createServer((req, res) => { res.statusCode = 404; res.end(); });
     await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
@@ -239,12 +239,13 @@ async function main() {
 
     const wrappedProfile = globalWrapper.applyProfile({
       outbounds: [{
-        type: 'vless', tag: 'proxy', server: '127.0.0.1', server_port: publicPort,
-        uuid: UUID, flow: '', packet_encoding: 'xudp'
+        type: 'vmess', tag: 'proxy', server: '127.0.0.1', server_port: publicPort,
+        uuid: UUID, security: 'auto', packet_encoding: 'xudp'
       }]
     }, { serverType: 'gaming' });
     const wrappedOutbound = wrappedProfile.outbounds[0];
-    check('wrapper-generated gaming profile uses custom WS path', wrappedOutbound.transport.type === 'ws' &&
+    check('wrapper-generated gaming profile uses custom WS path', wrappedOutbound.type === 'vmess' &&
+      wrappedOutbound.security === 'auto' && wrappedOutbound.transport.type === 'ws' &&
       wrappedOutbound.transport.path === '/vpn/wrapped' && wrappedOutbound.packet_encoding === 'xudp');
 
     const clientConfig = writeConfig('transport-client.json', {
@@ -254,28 +255,31 @@ async function main() {
       route: { rules: [], final: 'proxy' }
     });
     await startSingbox(clientConfig, socksPort, 'client');
-    check('sing-box VLESS-WS client started', true, `SOCKS 127.0.0.1:${socksPort}`);
+    check('sing-box VMess-WS client started', true, `SOCKS 127.0.0.1:${socksPort}`);
     await sleep(400);
 
     const small = await socksRequest(socksPort, blob.port, getRequest());
     if (!small.body) {
       for (const [id, upstream] of upstreams) console.log('UPSTREAM_DIAG', id, JSON.stringify(upstream.status()), JSON.stringify(upstream.diagnosticsSnapshot().events.slice(-8)));
     }
-    check('real VLESS data: GET through engine', small.status === 200 && small.body.equals(blob.payload),
+    check('real VMess data: GET through engine', small.status === 200 && small.body.equals(blob.payload),
       `result=${JSON.stringify({ status: small.status, bytes: small.body && small.body.length, error: small.error, phase: small.phase })}`);
 
     const second = await socksRequest(socksPort, blob.port, getRequest());
-    check('real VLESS data: second GET after session reuse', second.status === 200 && second.body.equals(blob.payload),
+    check('real VMess data: second GET after session reuse', second.status === 200 && second.body.equals(blob.payload),
       `status=${second.status} bytes=${second.body.length} error=${second.error || ''}`);
 
-    const post = await socksRequest(socksPort, blob.port, postRequest('hello-vless'));
-    check('real VLESS data: upload direction', post.status === 200 && post.body.toString() === 'ok',
+    const post = await socksRequest(socksPort, blob.port, postRequest('hello-vmess'));
+    check('real VMess data: upload direction', post.status === 200 && post.body.toString() === 'ok',
       `status=${post.status} body=${post.body.toString()} error=${post.error || ''}`);
 
     const stats = transportServer.stats();
     const diagnostics = stats.diagnostics;
     check('engine relayed binary frames both ways', diagnostics.counters.framesReceived > 0 && diagnostics.counters.framesSent > 0,
       `in=${diagnostics.counters.framesReceived} out=${diagnostics.counters.framesSent} bytesIn=${diagnostics.counters.bytesReceived} bytesOut=${diagnostics.counters.bytesSent}`);
+    check('engine relayed the full VMess blob downlink and the requests uplink',
+      diagnostics.counters.bytesSent >= BLOB_BYTES * 2 && diagnostics.counters.bytesReceived >= getRequest().length,
+      `up=${diagnostics.counters.bytesReceived} down=${diagnostics.counters.bytesSent}`);
     check('engine created upstream for each client session', bridges.size >= 1, `bridges=${bridges.size}`);
     for (const bridge of bridges.values()) bridge.detach();
   } finally {

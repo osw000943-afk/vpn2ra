@@ -89,12 +89,13 @@ function writeClientConfig(idx, user) {
     inbounds: [{ type: 'socks', tag: 'socks-in', listen: '127.0.0.1', listen_port: 18100 + idx }],
     outbounds: [
       {
-        type: 'vless',
+        type: 'vmess',
         tag: 'proxy',
         server: '127.0.0.1',
         server_port: cfgEnv.serverPort,
         uuid: user.uuid,
-        flow: ''
+        security: 'auto',
+        packet_encoding: 'xudp'
       }
     ],
     route: { rules: [], final: 'proxy' }
@@ -201,30 +202,35 @@ async function main() {
     if (r.status === 200) {
       const text = Buffer.from(await (await fetch(API + `/api/sub/${created[i].token}`)).text(), 'base64').toString('utf8');
       uri = text.trim();
-      ok = uri.includes(uuids[i]) && uri.startsWith('vless://');
+      try {
+        const obj = JSON.parse(Buffer.from(uri.slice(8), 'base64'));
+        ok = uri.startsWith('vmess://') && obj.id === uuids[i];
+      } catch {
+        ok = false;
+      }
     }
     check(`subscription ${i + 1} exported & UUID matches`, ok);
     subs.push(uri);
   }
-  skip('Shadowrocket import on iOS', 'no iOS device; URI format is standard VLESS');
+  skip('Shadowrocket import on iOS', 'no iOS device; URI format is standard VMess');
 
-  // Phase C/D: real VLESS clients, local connectivity + concurrency
-  console.log('\n-- C/D. VLESS connectivity + concurrency --');
+  // Phase C/D: real VMess clients, local connectivity + concurrency
+  console.log('\n-- C/D. VMess connectivity + concurrency --');
   const wwwPid = await startHttpServer(18080);
   const clientPids = [];
   for (let i = 0; i < 3; i++) {
     clientPids.push(startClient(i, users[i]));
-    check(`VLESS client ${i + 1} socks port up`, await waitPort(18100 + i));
+    check(`VMess client ${i + 1} socks port up`, await waitPort(18100 + i));
   }
   const localUrl = 'http://127.0.0.1:18080/payload.bin';
   const perClient = [];
   for (let i = 0; i < 3; i++) {
     const r = curlVia(18100 + i, localUrl);
-    check(`client ${i + 1} reaches HTTP through VLESS`, r.ok, `${r.out} in ${r.ms}ms`);
+    check(`client ${i + 1} reaches HTTP through VMess`, r.ok, `${r.out} in ${r.ms}ms`);
     perClient.push(r);
   }
   const ext = curlVia(18100, 'https://api.github.com/');
-  record('HTTPS via VLESS (external)', ext.ok ? 'PASS' : 'SKIP', ext.out);
+  record('HTTPS via VMess (external)', ext.ok ? 'PASS' : 'SKIP', ext.out);
 
   const cpuBefore = readCpu();
   const rssBefore = rssOf(sbServerPid());
@@ -234,7 +240,7 @@ async function main() {
   const cpuAfter = readCpu();
   const rssAfter = rssOf(sbServerPid());
   const totalBytes = parallel.reduce((a, r) => a + (Number(r.out.split(' ')[1]) || 0), 0);
-  check('3 simultaneous VLESS transfers', parallel.every((r) => r.ok));
+  check('3 simultaneous VMess transfers', parallel.every((r) => r.ok));
   const mbps = +((totalBytes * 8) / elapsed / 1e6).toFixed(2);
   console.log(`METRIC concurrent_throughput=${mbps} Mbit/s elapsed=${elapsed}s cpu=${cpuDelta(cpuBefore, cpuAfter)}% rss_delta=${rssAfter - rssBefore}kB`);
   console.log(`METRIC idle_rss=${rssBefore}kB loaded_rss=${rssAfter}kB`);

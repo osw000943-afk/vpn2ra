@@ -5,9 +5,9 @@
     "detail": "no device row is fabricated"
   },
   {
-    "name": "VLESS path carries device identifier",
+    "name": "VMess path carries device identifier",
     "status": "PASS",
-    "detail": "/vpn/aby5EeHpUPoYLFVkiPS_-rAPffuK3o8n.dEv1cE-7688a227x419"
+    "detail": "/vpn/fspQqWWMhKPmUekd__c2FGnhxXKZ5sfo.dEv1cE-8e5a2388x5e5"
   },
   {
     "name": "real traffic through VPN with device ID",
@@ -17,7 +17,7 @@
   {
     "name": "device Active after traffic",
     "status": "PASS",
-    "detail": "active down=8388767"
+    "detail": "active down=8400557"
   },
   {
     "name": "waiting 62s with open session but no traffic",

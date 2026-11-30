@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-29T04:24:15.011Z",
+  "generated_at": "2026-11-30T11:02:56.306Z",
   "transport": "ws",
   "tls": true,
   "sni": "localhost",
@@ -9,7 +9,7 @@
     {
       "name": "test CA present",
       "status": "PASS",
-      "detail": "/workspaces/vpn2ra/tests/runtime/tls/ca.pem"
+      "detail": "tests/runtime/tls/ca.pem"
     },
     {
       "name": "public transport is ws",
@@ -92,19 +92,19 @@
       "detail": ""
     },
     {
-      "name": "VLESS-over-WSS download 8 MiB",
+      "name": "VMess-over-WSS download 8 MiB",
       "status": "PASS",
-      "detail": "200 8388608 157ms"
+      "detail": "200 8388608 115ms"
     },
     {
-      "name": "UDP through VLESS-over-WSS",
+      "name": "UDP through VMess-over-WSS",
       "status": "PASS",
       "detail": "71 bytes"
     },
     {
       "name": "traffic accounting recorded WSS transfer",
       "status": "PASS",
-      "detail": "8388879 bytes"
+      "detail": "8389009 bytes"
     },
     {
       "name": "WSS client reconnect",
@@ -114,7 +114,7 @@
     {
       "name": "download after reconnect",
       "status": "PASS",
-      "detail": "200 8388608 117ms"
+      "detail": "200 8388608 100ms"
     },
     {
       "name": "SQLite integrity after TLS/WSS traffic",

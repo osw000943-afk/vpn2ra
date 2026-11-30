@@ -1,12 +1,12 @@
 {
-  "generated_at": "2026-11-30T04:58:28.779Z",
-  "passed": 8,
+  "generated_at": "2026-11-30T11:30:12.429Z",
+  "passed": 9,
   "failed": 0,
   "results": [
     {
-      "name": "sing-box VLESS-WS core started",
+      "name": "sing-box VMess-WS core started",
       "status": "PASS",
-      "detail": "127.0.0.1:36865"
+      "detail": "127.0.0.1:41495"
     },
     {
       "name": "wrapper-generated gaming profile uses custom WS path",
@@ -14,29 +14,34 @@
       "detail": ""
     },
     {
-      "name": "sing-box VLESS-WS client started",
+      "name": "sing-box VMess-WS client started",
       "status": "PASS",
-      "detail": "SOCKS 127.0.0.1:41907"
+      "detail": "SOCKS 127.0.0.1:34133"
     },
     {
-      "name": "real VLESS data: GET through engine",
+      "name": "real VMess data: GET through engine",
       "status": "PASS",
       "detail": "result={\"status\":200,\"bytes\":4194304}"
     },
     {
-      "name": "real VLESS data: second GET after session reuse",
+      "name": "real VMess data: second GET after session reuse",
       "status": "PASS",
       "detail": "status=200 bytes=4194304 error="
     },
     {
-      "name": "real VLESS data: upload direction",
+      "name": "real VMess data: upload direction",
       "status": "PASS",
       "detail": "status=200 body=ok error="
     },
     {
       "name": "engine relayed binary frames both ways",
       "status": "PASS",
-      "detail": "in=3 out=153 bytesIn=272 bytesOut=8388990"
+      "detail": "in=3 out=669 bytesIn=592 bytesOut=8401086"
+    },
+    {
+      "name": "engine relayed the full VMess blob downlink and the requests uplink",
+      "status": "PASS",
+      "detail": "up=592 down=8401086"
     },
     {
       "name": "engine created upstream for each client session",

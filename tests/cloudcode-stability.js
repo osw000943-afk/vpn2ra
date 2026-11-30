@@ -56,7 +56,7 @@ async function main() {
       fs.writeFileSync(f, JSON.stringify({
         log: { level: 'error', output: path.join(RUNTIME, `cc-stability-${i}.log`) },
         inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18600 + i }],
-        outbounds: [{ type: 'vless', tag: 'p', server: '127.0.0.1', server_port: cfg.serverPort, uuid: users[i].uuid, flow: '' }],
+        outbounds: [{ type: 'vmess', tag: 'p', server: '127.0.0.1', server_port: cfg.serverPort, uuid: users[i].uuid, security: 'auto', packet_encoding: 'xudp' }],
         route: { rules: [], final: 'p' }
       }), { mode: 0o600 });
       const o = fs.openSync(path.join(RUNTIME, `cc-stability-${i}-stdout.log`), 'a');
@@ -97,7 +97,7 @@ async function main() {
   const start = Date.now();
   let last = cpu(), ok = 0, fail = 0, didRestart = false, recovery = null;
   const samples = [];
-  console.log(`cloudcode stability started: ${DURATION}s (local VLESS clients on ${cfg.serverPort})`);
+  console.log(`cloudcode stability started: ${DURATION}s (local VMess clients on ${cfg.serverPort})`);
   while ((Date.now() - start) / 1000 < DURATION) {
     await sleep(10_000);
     const el = Math.floor((Date.now() - start) / 1000);

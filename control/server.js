@@ -49,7 +49,7 @@ const control = {
 // Virtual node metadata. Server display name is derived from this table,
 // never from the logged-in account's display_name/username.
 const SERVER_META = {
-  uset: { server_name: 'Tài khoản chính', server_type: 'main' },
+  uset: { server_name: 'Tài khoản chính · Personal', server_type: 'main', server_role: 'personal' },
   gaming: { server_name: 'Gaming', server_type: 'gaming' }
 };
 
@@ -207,8 +207,9 @@ function publicUser(u) {
     remaining_bytes: Math.max(0, (u?.quota_bytes || 0) - (u?.used_upload || 0) - (u?.used_download || 0)),
     last_connection: u?.last_connection, last_seen: u?.last_seen,
     uuid: v?.uuid || null, subscription_token: s?.token || null, subscription_path: s?.path || null,
-    vless_uri: u ? vlessUri(u) : null,
-    experimental_vless_uri: u ? experimentalUri(u) : null,
+    vmess_uri: u ? vmessUri(u) : null,
+    protocol: 'vmess',
+    experimental_vmess_uri: u ? experimentalUri(u) : null,
     experimental_enabled: experimentalEnabled(),
     password_set: !!u?.password_hash
   };
@@ -228,7 +229,7 @@ function accountReady(u) {
   return true;
 }
 function sendConfigFile(reply, u, deviceId = null) {
-  const uri = vlessUri(u, deviceId);
+  const uri = vmessUri(u, deviceId);
   if (!uri) return reply.code(404).send({ ok: false, error: 'not_found' });
   const name = String(u.username || 'tiktunnel').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 40);
   reply.header('Content-Disposition', `attachment; filename="tiktunnel-${name}.txt"`);
@@ -262,7 +263,7 @@ function publicEndpointString() {
 }
 
 // Some provider forwarders pass raw TCP but silently drop WebSocket Upgrade.
-// In that case a VLESS-WS client config can never connect. Probe the public
+// In that case a VMess-WS client config can never connect. Probe the public
 // endpoint once at startup (and periodically) and hand clients the transport
 // that actually works, without changing the server's configured transport.
 let wsCapability = { ok: null, at: 0, reason: 'unprobed' };
@@ -338,14 +339,14 @@ function connectionConfigResponse(userId, ep, overrides) {
   const validation = sniConfig.validate(effective, {
     tls: ep.tls === true,
     network: ep.transport,
-    protocol: 'vless'
+    protocol: 'vmess'
   });
   return {
     ok: true,
     transport: ep.transport,
     tls: ep.tls === true,
     network: ep.transport,
-    protocol: 'vless',
+    protocol: 'vmess',
     saved,
     effective,
     defaults: endpointConnectionDefaults(ep, overrides),
@@ -429,7 +430,7 @@ async function checkPublicEndpoint(token, uuid) {
     try {
       const r = await fetch(`${origin}/api/sub/${encodeURIComponent(token)}?raw=1`, { signal: AbortSignal.timeout(3000) });
       const text = (await r.text()).trim();
-      subscriptionOk = r.ok && text.startsWith('vless://');
+      subscriptionOk = r.ok && text.startsWith('vmess://');
       uuidMatch = !!uuid && text.includes(uuid);
     } catch (e) { error = error || (e.name || e.message); }
   }
@@ -458,39 +459,40 @@ async function checkPublicEndpoint(token, uuid) {
   return value;
 }
 
-function vlessUri(u, deviceId = null, opts = {}) {
+function vmessUri(u, deviceId = null, opts = {}) {
   const v = cdb.getVpnClient(u.id);
   const s = cdb.getSubscription(u.id);
   if (!v || !s) return null;
-  const name = encodeURIComponent(opts.label || u.display_name);
   const ep = clientEndpoint();
   // An empty host can never produce a usable client config. Loopback/LAN is
   // refused when strict public-endpoint mode is on (the deployed default).
   if (!ep.host) return null;
   if (control.require_public_endpoint && isPrivateOrLocalHost(ep.host)) return null;
   const eff = effectiveConnectionConfig(u.id, ep, { wsPath: s.path, serverType: opts.serverType || 'main' });
+  const isWs = ep.transport === 'ws';
   const server = opts.server || eff.destinationDomain || ep.host;
-  if (ep.transport === 'tcp') {
-    // A TLS-only mux needs TLS even on the raw TCP fallback path.
-    const security = ep.tls
-      ? `security=tls&sni=${encodeURIComponent(eff.sni || ep.sni || ep.host)}`
-      : 'security=none';
-    const alpnPart = ep.tls && eff.alpn ? `&alpn=${encodeURIComponent(eff.alpn)}` : '';
-    return `vless://${v.uuid}@${server}:${ep.port}?encryption=none&flow=none&type=tcp&${security}${alpnPart}#${name}`;
-  }
-  const basePath = eff.wsPath || s.path;
-  const pathValue = basePath + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : '');
-  const q = [
-    'encryption=none',
-    'flow=none',
-    'type=ws',
-    `path=${encodeURIComponent(pathValue)}`,
-    `host=${encodeURIComponent(eff.wsHost || ep.host)}`
-  ];
-  if (ep.tls) q.push('security=tls', `sni=${encodeURIComponent(eff.sni || ep.sni)}`);
-  else q.push('security=none');
-  if (ep.tls && eff.alpn) q.push(`alpn=${encodeURIComponent(eff.alpn)}`);
-  return `vless://${v.uuid}@${server}:${ep.port}?${q.join('&')}#${name}`;
+  const tls = ep.tls === true;
+  const pathValue = isWs
+    ? (eff.wsPath || s.path) + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : '')
+    : '';
+  const obj = {
+    v: '2',
+    ps: String(opts.label || SERVER_META.uset.server_name),
+    add: server,
+    port: String(ep.port),
+    id: v.uuid,
+    aid: '0',
+    scy: 'auto',
+    net: isWs ? 'ws' : 'tcp',
+    type: 'none',
+    host: isWs ? (eff.wsHost || ep.host) : '',
+    path: pathValue,
+    tls: tls ? 'tls' : '',
+    sni: tls ? (eff.sni || ep.sni || '') : ''
+  };
+  if (tls && eff.alpn) obj.alpn = String(eff.alpn);
+  const uri = `vmess://${Buffer.from(JSON.stringify(obj)).toString('base64')}`;
+  return globalWrapper.applyUri(uri, { serverType: opts.serverType || 'main' });
 }
 
 
@@ -505,32 +507,21 @@ function experimentalUri(u, deviceId = null) {
     ? (cfg.uuid || v.uuid)
     : cdb.getOrCreateExperimentalUuid(u.id);
   if (!uuid) return null;
-  const name = encodeURIComponent((u.display_name || u.username) + ' Experimental');
   const address = cfg.server_address || control.publicTcpHost;
   const port = Number(cfg.server_port || control.publicTcpPort);
   const sni = cfg.sni || address;
   const host = cfg.host || address;
   const pathValue = (cfg.ws_path || '/vpn') + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : '');
-  if (cfg.protocol === 'vmess') {
-    const obj = {
-      v: '2', ps: (u.display_name || u.username) + ' Experimental', add: address, port: String(port),
-      id: uuid, aid: '0', scy: 'auto', net: cfg.network || 'ws', type: 'none',
-      host: host, path: pathValue, tls: cfg.tls_mode === 'tls' ? 'tls' : '',
-      sni: sni
-    };
-    return 'vmess://' + Buffer.from(JSON.stringify(obj)).toString('base64');
-  }
-  if (cfg.network === 'ws') {
-    const security = cfg.tls_mode === 'tls' ? 'tls' : 'none';
-    const q = [
-      'encryption=none', 'type=ws',
-      `path=${encodeURIComponent(pathValue)}`,
-      `host=${host}`, `security=${security}`, `sni=${sni}`
-    ].join('&');
-    return globalWrapper.applyUri(`vless://${uuid}@${address}:${port}?${q}#${name}`, { serverType: 'main' });
-  }
-  const security = cfg.tls_mode === 'tls' ? 'tls' : 'none';
-  return globalWrapper.applyUri(`vless://${uuid}@${address}:${port}?encryption=none&type=tcp&security=${security}&sni=${sni}#${name}`, { serverType: 'main' });
+  const obj = {
+    v: '2', ps: (u.display_name || u.username) + ' Experimental', add: address, port: String(port),
+    id: uuid, aid: '0', scy: 'auto', net: cfg.network === 'tcp' ? 'tcp' : 'ws', type: 'none',
+    host: cfg.network === 'tcp' ? '' : host,
+    path: cfg.network === 'tcp' ? '' : pathValue,
+    tls: cfg.tls_mode === 'tls' ? 'tls' : '',
+    sni: sni
+  };
+  const uri = `vmess://${Buffer.from(JSON.stringify(obj)).toString('base64')}`;
+  return globalWrapper.applyUri(uri, { serverType: 'main' });
 }
 function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
   const v = cdb.getVpnClient(u.id);
@@ -551,18 +542,19 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
   const enableTfo = opts.tfo === true
     || (opts.tfo === undefined && String(control.client_tfo_mode || 'auto').toLowerCase() === 'on');
   const tfoFields = enableTfo ? { tcp_fast_open: true } : {};
+  const vmessBase = {
+    type: 'vmess', tag: 'proxy',
+    server: serverHost, server_port: ep.port,
+    uuid: v.uuid, security: 'auto', packet_encoding: 'xudp', domain_resolver: 'local-dns'
+  };
   const outbound = tcp
     ? {
-        type: 'vless', tag: 'proxy',
-        server: serverHost, server_port: ep.port,
-        uuid: v.uuid, flow: '', packet_encoding: 'xudp', domain_resolver: 'local-dns',
+        ...vmessBase,
         ...(tlsObject ? { tls: tlsObject } : {}),
         ...tfoFields
       }
     : {
-        type: 'vless', tag: 'proxy',
-        server: serverHost, server_port: ep.port,
-        uuid: v.uuid, flow: '', packet_encoding: 'xudp', domain_resolver: 'local-dns',
+        ...vmessBase,
         transport: {
           type: 'ws',
           path: (eff.wsPath || s.path) + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : ''),
@@ -622,7 +614,7 @@ function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
       ipv4: 'all IPv4 routed through the VPN outbound',
       ipv6: 'IPv6 is routed into the tunnel; no outside-tunnel IPv6 route is configured',
       dns: 'DNS uses two remote resolvers through the tunnel with a local fallback for the proxy hostname and .local/.lan/.internal names',
-      udp: 'UDP forwarded via VLESS xudp; TCP via VLESS',
+       udp: 'UDP forwarded via VMess xudp; TCP via VMess',
       stability: 'private/LAN ranges go direct so local router/admin pages keep working while VPN is on; lower MTU reduces fragmentation on some links',
       tcp_fast_open: enableTfo
         ? 'requested; the client OS/kernel must support TFO, otherwise sing-box performs a normal TCP connect'
@@ -643,9 +635,9 @@ function buildGamingProfile(u, deviceId = null, opts = {}) {
   const enableTfo = opts.tfo === true
     || (opts.tfo === undefined && String(control.client_tfo_mode || 'auto').toLowerCase() === 'on');
   const outbound = {
-    type: 'vless', tag: 'gaming-proxy',
+    type: 'vmess', tag: 'gaming-proxy',
     server: eff.destinationDomain || ep.host, server_port: ep.port,
-    uuid: v.uuid, flow: '',
+    uuid: v.uuid, security: 'auto',
     packet_encoding: 'xudp',
     domain_resolver: 'local-dns',
     ...(enableTfo ? { tcp_fast_open: true } : {})
@@ -691,7 +683,7 @@ function buildGamingProfile(u, deviceId = null, opts = {}) {
     config,
     meta: {
       profile: 'tiktunnel-gaming',
-      udp: 'UDP uses VLESS xudp; small game packets are not forced through a TCP-based DNS lookup',
+      udp: 'UDP uses VMess xudp; small game packets are not forced through a TCP-based DNS lookup',
       dns: 'local resolver is used on purpose: game hostnames resolve on the device to reduce added RTT (DNS queries are outside the tunnel)',
       ipv6: 'ipv4_only avoids IPv6 attempts where the game server has no IPv6 route',
       mtu: `tun MTU=${Number(control.gaming_mtu || 1280)}; lower MTU can reduce fragmentation on some links, measure on your own network`,
@@ -730,7 +722,7 @@ function buildSmartProfile(u, deviceId = null, opts = {}) {
       auto: 'urltest measures both nodes against https://www.apple.com every 3 minutes; tolerance 50ms prevents flapping',
       failover: 'if one node fails its health check, sing-box routes through the other automatically',
       selector: 'the "select" outbound lets the user force auto/uset/gaming manually',
-      client_support: 'sing-box desktop/Android/macOS only. Shadowrocket does not support urltest/selector groups — use the plain VLESS URI there.',
+      client_support: 'sing-box desktop/Android/macOS only. Shadowrocket does not support urltest/selector groups — use the plain VMess URI there.',
       honesty: 'The server cannot know which node is faster for your device; the client measures it locally. No fake speed claim.'
     }
   };
@@ -765,8 +757,9 @@ app.addHook('onResponse', async (req) => {
   if (apiTimes.length > 200) apiTimes.shift();
 });
 // Compress JSON metadata/API responses when the client advertises support.
-// This never touches VPN payloads (VLESS traffic does not pass through Fastify)
-// and never re-compresses already-compressed or binary bodies.
+// This never touches VPN payloads (VMess traffic does not pass through Fastify)
+// and never re-compresses already-compressed or binary bodies. VMess payloads
+// are not handled by Fastify at all.
 app.addHook('onSend', async (req, reply, payload) => {
   try {
     if (String(req.url).startsWith('/api/') && !reply.getHeader('cache-control')) {
@@ -1630,14 +1623,14 @@ app.get('/api/friend/servers', async (req, reply) => {
   const u = cdb.getUser(a.user.id) || a.user;
   if (!accountReady(u)) return reply.code(403).send({ ok: false, error: 'account_not_ready' });
   const s = cdb.getSubscription(u.id);
-  const uri = vlessUri(u, req.query.device);
+  const uri = vmessUri(u, req.query.device);
   const ipv4 = await publicIPv4ForEndpoint();
-  const uriIp = ipv4 ? vlessUri(u, req.query.device, { server: ipv4, label: `${u.display_name} (IP)` }) : null;
+  const uriIp = ipv4 ? vmessUri(u, req.query.device, { server: ipv4, label: `${SERVER_META.uset.server_name} (IP)` }) : null;
   // Each node owns its client-visible label. Without an explicit label the
-  // VLESS fragment falls back to the account name, which is why the Gaming
-  // node was imported as the user's username.
-  const gamingUri = vlessUri(u, req.query.device, { label: SERVER_META.gaming.server_name, serverType: 'gaming' });
-  const gamingUriIp = ipv4 ? vlessUri(u, req.query.device, { server: ipv4, label: `${SERVER_META.gaming.server_name} (IP)`, serverType: 'gaming' }) : null;
+  // VMess display name falls back to the account name, which is why the
+  // Gaming node was imported as the user's username.
+  const gamingUri = vmessUri(u, req.query.device, { label: SERVER_META.gaming.server_name, serverType: 'gaming' });
+  const gamingUriIp = ipv4 ? vmessUri(u, req.query.device, { server: ipv4, label: `${SERVER_META.gaming.server_name} (IP)`, serverType: 'gaming' }) : null;
   const endpointCheck = s ? await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid) : null;
   const full = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   const gaming = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1', serverType: 'gaming' });
@@ -1648,7 +1641,7 @@ app.get('/api/friend/servers', async (req, reply) => {
     // Source of truth for "Khớp cài đặt": metadata of THIS VPN server (the
     // instance that owns the account and the sing-box inbound), not a value
     // typed into the browser.
-    vpn_server: { ...ep, string: publicEndpointString(),
+    vpn_server: { ...ep, protocol: 'vmess', string: publicEndpointString(),
       client: clientEndpoint(),
       ws_upgrade: { ok: wsCapability.ok === true,
     state: wsCapability.ok === true ? 'ok' : wsCapability.ok === false ? 'unavailable' : 'unknown',
@@ -1662,13 +1655,15 @@ app.get('/api/friend/servers', async (req, reply) => {
     servers: [
       { id: 'uset', name: 'uset', server_name: SERVER_META.uset.server_name,
         server_type: SERVER_META.uset.server_type, owner_id: u.id,
-        label: 'Tài khoản chính', kind: 'main', ready: !!uri && !!full,
+        label: SERVER_META.uset.server_name, protocol: 'vmess', kind: 'main',
+        server_role: SERVER_META.uset.server_role, ready: !!uri && !!full,
         uri, uri_ip: uriIp, profile: full?.config || null, meta: full?.meta || null,
         link: uri ? `shadowrocket://add/${uri}` : null,
         link_ip: uriIp ? `shadowrocket://add/${uriIp}` : null },
       { id: 'gaming', name: 'gaming', server_name: SERVER_META.gaming.server_name,
         server_type: SERVER_META.gaming.server_type, owner_id: u.id,
-        label: 'Gaming · UDP-first', kind: 'gaming', ready: !!gamingUri && !!gaming,
+        label: 'Gaming · UDP-first', protocol: 'vmess', kind: 'gaming',
+        server_role: 'gaming', ready: !!gamingUri && !!gaming,
         uri: gamingUri, uri_ip: gamingUriIp, profile: gaming?.config || null, meta: gaming?.meta || null,
         link: gamingUri ? `shadowrocket://add/${gamingUri}` : null,
         link_ip: gamingUriIp ? `shadowrocket://add/${gamingUriIp}` : null }
@@ -1751,26 +1746,29 @@ app.get('/api/sub/:token/profile', async (req, reply) => {
 });
 app.get('/api/friend/vpn', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
-  return reply.send({     ok: true, uri: vlessUri(a.user, req.query.device), experimental_uri: experimentalUri(a.user, req.query.device), experimental_enabled: experimentalEnabled(), mode: control.publicTransport, active: cdb.activeVpnUsers().some((u) => u.id === a.user.id) });
+  return reply.send({     ok: true, uri: vmessUri(a.user, req.query.device), experimental_uri: experimentalUri(a.user, req.query.device), experimental_enabled: experimentalEnabled(), mode: control.publicTransport, active: cdb.activeVpnUsers().some((u) => u.id === a.user.id) });
 });
 
-function parseVlessConfig(uri) {
-  if (!uri) return null;
+function parseVmessConfig(uri) {
+  if (!uri || typeof uri !== 'string' || !uri.startsWith('vmess://')) return null;
   let parsed;
-  try { parsed = new URL(uri); } catch { return null; }
-  const q = parsed.searchParams;
+  try { parsed = JSON.parse(Buffer.from(uri.slice('vmess://'.length), 'base64').toString('utf8')); }
+  catch { return null; }
+  if (!parsed || typeof parsed !== 'object') return null;
   return {
-    uuid: decodeURIComponent(parsed.username || ''),
-    address: parsed.hostname,
+    uuid: String(parsed.id || ''),
+    address: String(parsed.add || ''),
     port: Number(parsed.port) || 443,
-    network: q.get('type') || 'tcp',
-    security: q.get('security') || 'none',
-    sni: q.get('sni') || '',
-    host: q.get('host') || '',
-    alpn: q.get('alpn') || '',
-    path: q.get('path') || '',
-    flow: q.get('flow') || '',
-    name: decodeURIComponent((parsed.hash || '').slice(1) || ''),
+    network: String(parsed.net || 'tcp'),
+    security: parsed.tls === 'tls' ? 'tls' : 'none',
+    tls: parsed.tls === 'tls',
+    sni: String(parsed.sni || ''),
+    host: String(parsed.host || ''),
+    alpn: String(parsed.alpn || ''),
+    path: String(parsed.path || ''),
+    alter_id: String(parsed.aid || '0'),
+    cipher: String(parsed.scy || 'auto'),
+    name: String(parsed.ps || ''),
     mtu: TUN_MTU
   };
 }
@@ -1783,7 +1781,7 @@ app.get('/api/vpn/config', async (req, reply) => {
   const serverType = requestedType === 'gaming' ? 'gaming' : 'main';
   const serverLabel = serverType === 'gaming' ? SERVER_META.gaming.server_name : null;
   const ready = accountReady(u);
-  const rawUri = vlessUri(u, deviceId, serverLabel ? { label: serverLabel } : {});
+  const rawUri = vmessUri(u, deviceId, serverLabel ? { label: serverLabel } : {});
   const usable = ready && !!rawUri;
   const uri = usable ? rawUri : null;
   const sub = usable ? cdb.getSubscription(u.id) : null;
@@ -1798,9 +1796,10 @@ app.get('/api/vpn/config', async (req, reply) => {
     uri,
     subscription_url: sub ? `/api/sub/${sub.token}` : null,
     experimental_uri: usable ? experimentalUri(u, deviceId) : null,
-    config: uri ? parseVlessConfig(uri) : null,
+    config: uri ? parseVmessConfig(uri) : null,
     server_name: serverLabel || SERVER_META.uset.server_name,
     server_type: serverType,
+    protocol: 'vmess',
     full_tunnel: profile ? profile.config : null,
     profile_meta: profile ? profile.meta : null,
     connection_config: connectionConfigResponse(u.id, publicEndpoint(), {
@@ -1823,7 +1822,7 @@ app.get('/api/vpn/status', async (req, reply) => {
     ok: true,
     server_ready: processAlive(readPid('sing-box.pid')),
     account_ready: accountReady(u),
-    config_ready: !!(vlessUri(u) && sub),
+    config_ready: !!(vmessUri(u) && sub),
     tunnel_active: stats.active,
     connection_state: verifiedConnectionState(u),
     last_traffic_at: stats.last_traffic_at,
@@ -1914,7 +1913,7 @@ app.put('/api/vpn/connection-config', async (req, reply) => {
   const applied = sniConfig.applySync(merged, patch.autoSync === undefined ? {} : { autoSync: patch.autoSync !== false });
   const ep = publicEndpoint();
   const sub = cdb.getSubscription(a.user.id);
-  const validation = sniConfig.validate(applied, { tls: ep.tls === true, network: ep.transport, protocol: 'vless' });
+  const validation = sniConfig.validate(applied, { tls: ep.tls === true, network: ep.transport, protocol: 'vmess' });
   if (!validation.ok) return reply.code(400).send({ ok: false, error: 'invalid_connection_config', validation });
   cdb.setConnectionConfig(a.user.id, applied);
   return reply.header('Cache-Control', 'no-store').send({
@@ -1975,7 +1974,7 @@ app.get('/api/friend/import', async (req, reply) => {
     return reply.code(403).send({ ok: false, error: 'account_not_ready' });
   }
   const s = cdb.getSubscription(u.id);
-  const uri = vlessUri(u, deviceId);
+  const uri = vmessUri(u, deviceId);
   if (!s || !uri) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
   const tcpPublic = control.publicTransport === 'tcp';
   const origin = publicOrigin();
@@ -1993,7 +1992,7 @@ app.get('/api/friend/import', async (req, reply) => {
     ready: serverReady && cdb.activeVpnUsers().some((x) => x.id === u.id),
     remaining_bytes: Math.max(0, (u.quota_bytes || 0) - (u.used_upload || 0) - (u.used_download || 0)),
     uri,
-    uri_ip: ipv4 ? vlessUri(u, deviceId, { server: ipv4, label: `${u.display_name} (IP)` }) : null,
+    uri_ip: ipv4 ? vmessUri(u, deviceId, { server: ipv4, label: `${SERVER_META.uset.server_name} (IP)` }) : null,
     subscription_url: subUrl,
     links: {
       node: `shadowrocket://add/${uri}`,
@@ -2027,7 +2026,7 @@ function experimentalImportHandler(req, reply) {
   const uri = experimentalUri(u, deviceId);
   if (!uri) return reply.code(409).send({ ok: false, error: 'experimental_config_not_ready' });
   // validate URI
-  if (!/^vless:\/\/|^vmess:\/\//.test(uri)) return reply.code(400).send({ ok: false, error: 'invalid_uri' });
+  if (!/^vmess:\/\//.test(uri)) return reply.code(400).send({ ok: false, error: 'invalid_uri' });
   const s = cdb.getSubscription(u.id);
   const origin = cfg.server_address ? `${cfg.tls_mode === 'tls' ? 'https' : 'http'}://${cfg.server_address}:${cfg.server_port}` : publicOrigin();
   const subUrl = `${origin}/api/experimental/sub/${s.token}${deviceId ? `?device=${deviceId}` : ''}`;
@@ -2084,7 +2083,10 @@ app.post('/api/admin/experimental', async (req, reply) => {
   if (b.enabled !== undefined) patch.enabled = !!b.enabled;
   if (b.server_address !== undefined) patch.server_address = String(b.server_address).trim().slice(0, 255);
   if (b.server_port !== undefined) { const p=Number(b.server_port); if (Number.isFinite(p)&&p>0&&p<65536) patch.server_port=p; }
-  if (b.protocol !== undefined && ['vless','vmess'].includes(b.protocol)) patch.protocol = b.protocol;
+  if (b.protocol !== undefined) {
+    if (b.protocol !== 'vmess') return reply.code(400).send({ ok: false, error: 'unsupported_protocol', supported: ['vmess'] });
+    patch.protocol = 'vmess';
+  }
   if (b.network !== undefined && ['ws','tcp'].includes(b.network)) patch.network = b.network;
   if (b.tls_mode !== undefined && ['tls','none'].includes(b.tls_mode)) patch.tls_mode = b.tls_mode;
   if (b.sni !== undefined) patch.sni = String(b.sni).trim().slice(0, 255);
@@ -2260,7 +2262,7 @@ app.get('/api/friend/subscription', async (req, reply) => {
   return reply.send({
     ok: true,
     url: `/api/sub/${s.token}${cdb.validDeviceId(req.query.device) ? `?device=${req.query.device}` : ''}`,
-    uri: vlessUri(a.user, req.query.device)
+    uri: vmessUri(a.user, req.query.device)
   });
 });
 app.get('/api/friend/export', async (req, reply) => {
@@ -2470,7 +2472,7 @@ app.get('/api/monitor/latency', async (req, reply) => {
 app.get('/api/sub/:token', async (req, reply) => {
   const u = cdb.getUserByToken(req.params.token);
   if (!u || !accountReady(u)) return reply.code(404).send({ ok: false, error: 'not_found' });
-  const uri = vlessUri(u, req.query.device);
+  const uri = vmessUri(u, req.query.device);
   if (!uri) return reply.code(404).send({ ok: false, error: 'not_found' });
   reply.header('Cache-Control', 'no-store');
   reply.type('text/plain; charset=utf-8');
@@ -3483,7 +3485,7 @@ async function main() {
   await refreshInternetState();
   setInterval(() => { refreshInternetState().catch(() => {}); }, 30000).unref();
   if (wsCapability.ok === false) {
-    process.stdout.write(`public WS upgrade unavailable (${wsCapability.reason}); client configs will use VLESS TCP\n`);
+    process.stdout.write(`public WS upgrade unavailable (${wsCapability.reason}); client configs will use VMess TCP\n`);
   }
   setTimeout(() => { refreshWsCapability().catch(() => {}); }, 3000).unref();
   setInterval(() => { refreshWsCapability().catch(() => {}); }, 60000).unref();

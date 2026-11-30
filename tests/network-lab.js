@@ -88,7 +88,7 @@ async function main() {
     const cfg = {
       log: { level: 'error', output: path.join(RUNTIME, 'netlab-client.log') },
       inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18400 }],
-      outbounds: [{ type: 'vless', tag: 'p', server: '127.0.0.1', server_port: cfgEnv.serverPort, uuid: user.uuid, flow: '' }],
+      outbounds: [{ type: 'vmess', tag: 'p', server: '127.0.0.1', server_port: cfgEnv.serverPort, uuid: user.uuid, security: 'auto', packet_encoding: 'xudp' }],
       route: { rules: [], final: 'p' }
     };
     const f = path.join(RUNTIME, 'netlab-client.json');
@@ -107,7 +107,7 @@ async function main() {
   }
 
   out.limitations.push('Environment is not a Viettel network; no Viettel SIM, Wi-Fi or iOS device is available.');
-  out.limitations.push('Wi-Fi vs 4G/5G comparison, VLESS import on Shadowrocket, and client-side DNS leak tests are BLOCKED.');
+  out.limitations.push('Wi-Fi vs 4G/5G comparison, VMess import on Shadowrocket, and client-side DNS leak tests are BLOCKED.');
   out.limitations.push('VPN-side download uses the same host as both client and server, so it measures proxy overhead, not a remote client path.');
 
   const dir = path.join(ROOT, 'reports', 'runtime');

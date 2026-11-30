@@ -78,7 +78,7 @@ async function main() {
     `${users.length} active`);
   check('public host is operator-owned', !!cfg.control.public_tcp_host, cfg.control.public_tcp_host);
   check('single public mux port configured', cfg.control.app_port > 0, String(cfg.control.app_port));
-  check('protocol vless', cfg.protocol === 'vless');
+  check('protocol vmess', cfg.protocol === 'vmess');
 
   const host = cfg.control.public_tcp_host;
   const dns = await new Promise((r) => require('node:dns').lookup(host, (e, a) => r(e ? null : a)));
@@ -107,7 +107,7 @@ async function main() {
     fs.writeFileSync(f, JSON.stringify({
       log: { level: 'error', output: path.join(RUNTIME, `migration-client-${i}.log`) },
       inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18500 + i }],
-      outbounds: [{ type: 'vless', tag: 'p', server: '127.0.0.1', server_port: cfg.serverPort, uuid: u.uuid, flow: '' }],
+      outbounds: [{ type: 'vmess', tag: 'p', server: '127.0.0.1', server_port: cfg.serverPort, uuid: u.uuid, security: 'auto', packet_encoding: 'xudp' }],
       route: { rules: [], final: 'p' }
     }), { mode: 0o600 });
     const o = fs.openSync(path.join(RUNTIME, `migration-client-${i}-stdout.log`), 'a');
@@ -122,7 +122,7 @@ async function main() {
   fs.writeFileSync(uploadFile, Buffer.alloc(4 * 1024 * 1024, 7));
   for (let n = 1; n <= 3; n++) {
     const ports = Array.from({ length: n }, (_, i) => 18500 + i);
-    check(`${n} VLESS client(s) start`, (await Promise.all(ports.map((p) => waitPort(p)))).every(Boolean));
+    check(`${n} VMess client(s) start`, (await Promise.all(ports.map((p) => waitPort(p)))).every(Boolean));
     const cpuBefore = cpu();
     const rssBefore = rss(Number(fs.readFileSync(path.join(ROOT, 'logs', 'sing-box.pid'), 'utf8').trim()));
     const t0 = Date.now();
@@ -138,11 +138,11 @@ async function main() {
       cpu_pct: cpuPct(cpuBefore, cpuAfter),
       server_rss_kb: [rssBefore, rssAfter]
     };
-    check(`${n} client(s) download through VLESS`, dl.every((r) => r.ok), `${metrics[`clients_${n}`].aggregate_mbit_s} Mbit/s aggregate`);
+    check(`${n} client(s) download through VMess`, dl.every((r) => r.ok), `${metrics[`clients_${n}`].aggregate_mbit_s} Mbit/s aggregate`);
     const upload = await Promise.all(ports.map((p) => Promise.resolve(curlThrough(p, 'http://127.0.0.1:18082/upload',
       ['-X', 'POST', '-H', 'Content-Type: application/octet-stream', '--data-binary', `@${uploadFile}`]))));
     metrics[`clients_${n}`].upload_ok = upload.every((r) => r.ok);
-    check(`${n} client(s) upload through VLESS`, upload.every((r) => r.ok));
+    check(`${n} client(s) upload through VMess`, upload.every((r) => r.ok));
   }
 
   let loss = 0;

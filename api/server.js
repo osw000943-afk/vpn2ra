@@ -126,15 +126,16 @@ function applyConfig() {
 }
 
 function buildUri(row) {
-  const host = cfgEnv.serverHost;
-  const port = cfgEnv.serverPort;
-  const q = new URLSearchParams();
-  q.set('encryption', 'none');
-  q.set('type', cfgEnv.transport || 'tcp');
-  q.set('security', cfgEnv.security || 'none');
-  if (cfgEnv.security === 'tls' && cfgEnv.sni) q.set('sni', cfgEnv.sni);
-  if (cfgEnv.flow) q.set('flow', cfgEnv.flow);
-  return `vless://${row.uuid}@${host}:${port}?${q.toString()}#${encodeURIComponent(row.name)}`;
+  const network = String(cfgEnv.transport || 'tcp').toLowerCase() === 'ws' ? 'ws' : 'tcp';
+  const tls = cfgEnv.security === 'tls';
+  const obj = {
+    v: '2', ps: String(row.name || ''), add: cfgEnv.serverHost, port: String(cfgEnv.serverPort),
+    id: row.uuid, aid: '0', scy: 'auto', net: network, type: 'none',
+    host: network === 'ws' ? String(cfgEnv.sni || '') : '',
+    path: network === 'ws' ? '/vpn' : '',
+    tls: tls ? 'tls' : '', sni: tls ? String(cfgEnv.sni || '') : ''
+  };
+  return `vmess://${Buffer.from(JSON.stringify(obj)).toString('base64')}`;
 }
 
 function subscriptionFor(token) {

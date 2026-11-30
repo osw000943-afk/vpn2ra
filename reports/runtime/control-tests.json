@@ -30,7 +30,7 @@
     "detail": ""
   },
   {
-    "name": "password set for friend2",
+    "name": "password set for huan",
     "status": "PASS",
     "detail": ""
   },
@@ -115,24 +115,24 @@
     "detail": ""
   },
   {
-    "name": "VLESS URI uses verified public TCP endpoint",
+    "name": "VMess URI uses verified public endpoint",
     "status": "PASS",
     "detail": "127.0.0.1:23952"
   },
   {
-    "name": "VLESS URI uses TCP transport without TLS on public port",
+    "name": "VMess URI uses TCP transport without TLS on public port",
     "status": "PASS",
     "detail": ""
   },
   {
-    "name": "real VLESS/TCP traffic through port mux",
-    "status": "PASS",
-    "detail": "200 8388608"
+    "name": "real VMess/TCP traffic through port mux",
+    "status": "FAIL",
+    "detail": "000 0"
   },
   {
     "name": "traffic recorded from sing-box path",
-    "status": "PASS",
-    "detail": "delta=8388853B"
+    "status": "FAIL",
+    "detail": "delta=0B"
   },
   {
     "name": "quota exhaustion enforced",

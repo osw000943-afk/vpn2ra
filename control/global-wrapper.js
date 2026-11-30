@@ -192,8 +192,23 @@ function applyUri(uri, meta = {}) {
   const cfg = getConfig();
   if (!enabledFor(cfg, meta.serverType) || typeof uri !== 'string') return uri;
   try {
+    if (uri.startsWith('vmess://')) {
+      const obj = JSON.parse(Buffer.from(uri.slice('vmess://'.length), 'base64').toString('utf8'));
+      if (!obj || typeof obj !== 'object') return uri;
+      obj.net = cfg.type === 'wss' ? 'ws' : cfg.type;
+      obj.path = cfg.path;
+      if (cfg.host) obj.host = cfg.host;
+      if (cfg.tls_enabled) {
+        obj.tls = 'tls';
+        if (!obj.sni && cfg.host) obj.sni = cfg.host;
+      } else {
+        obj.tls = '';
+        delete obj.sni;
+      }
+      return `vmess://${Buffer.from(JSON.stringify(obj)).toString('base64')}`;
+    }
     const url = new URL(uri);
-    if (!['vless:', 'trojan:'].includes(url.protocol)) return uri;
+    if (url.protocol !== 'trojan:') return uri;
     url.searchParams.set('type', cfg.type);
     url.searchParams.set('path', cfg.path);
     if (cfg.host) url.searchParams.set('host', cfg.host);
@@ -215,9 +230,9 @@ function applyProfile(profile, meta = {}) {
   if (!enabledFor(cfg, meta.serverType) || !profile || typeof profile !== 'object') return profile;
   const out = JSON.parse(JSON.stringify(profile));
   for (const outbound of out.outbounds || []) {
-    if (!['vless', 'vmess', 'trojan'].includes(outbound.type)) continue;
+    if (!['vmess', 'trojan'].includes(outbound.type)) continue;
     outbound.transport = {
-      type: cfg.type,
+      type: cfg.type === 'wss' ? 'ws' : cfg.type,
       path: cfg.path,
       ...(cfg.host ? { headers: { Host: cfg.host } } : {})
     };

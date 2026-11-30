@@ -147,11 +147,11 @@ async function main() {
     servers.data.vpn_server.source === 'vpn-core' && !!servers.data.vpn_server.string);
   check('server response marks loopback endpoints so the UI can warn',
     typeof servers.data.vpn_server.private_host === 'boolean');
-  const privateExport = exp.serialize({ protocol: 'vless', server: '127.0.0.1', port: 23952,
+  const privateExport = exp.serialize({ protocol: 'vmess', server: '127.0.0.1', port: 23952,
     uuid: 'b831381d-6324-4d53-ad4f-8cda48b30811', network: 'tcp' }, 'shadowrocket');
   check('client exporter refuses localhost endpoints', !privateExport.ok && privateExport.error === 'private_endpoint');
   const publicExport = exp.serialize({ server_name: 'Gaming', server_type: 'gaming',
-    uri: exp.uri.fromConfig({ protocol: 'vless', uuid: 'b831381d-6324-4d53-ad4f-8cda48b30811',
+    uri: exp.uri.fromConfig({ protocol: 'vmess', uuid: 'b831381d-6324-4d53-ad4f-8cda48b30811',
       server: 'vn-hn.cldcode.host', port: 23952, network: 'tcp', tls: false, name: 'Gaming' }) }, 'v2box');
   check('client exporter accepts the real VPS host', publicExport.ok && publicExport.server === 'vn-hn.cldcode.host',
     publicExport.error || '');

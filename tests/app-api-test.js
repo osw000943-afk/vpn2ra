@@ -91,7 +91,7 @@ async function main() {
 
   const config = await api('/api/vpn/config', { token, headers: { 'accept-encoding': 'br' } });
   check('VPN config endpoint works with bearer', config.status === 200 && config.data.ok === true);
-  check('config exposes a parseable VLESS URI', String(config.data.uri || '').startsWith('vless://'));
+  check('config exposes a parseable VMess URI', String(config.data.uri || '').startsWith('vmess://'));
   check('config parsed fields match the account UUID',
     config.data.config?.uuid === cdb.getVpnClient(user.id).uuid);
   check('config network/security are honest for public TCP mode',

@@ -51,13 +51,9 @@ function rawRequest(host, port, payload, timeout = 3000) {
     s.once('error', finish);
   });
 }
-function vlessHeader(uuid, port = 443, host = '1.1.1.1') {
-  const u = Buffer.from(uuid.replace(/-/g, ''), 'hex');
-  const addr = host.split('.').map(Number);
-  return Buffer.concat([Buffer.from([0]), u, Buffer.from([0, 1]),
-    Buffer.from([(port >> 8) & 255, port & 255]), Buffer.from([1]), Buffer.from(addr)]);
-}
-function vlessAuthProbe(port, uuid, { host = '127.0.0.1', tls: useTls = false, servername = '', timeout = 2500 } = {}) {
+const { buildAuthId } = require('./vmess-header');
+
+function vmessAuthProbe(port, uuid, { host = '127.0.0.1', tls: useTls = false, servername = '', timeout = 2500 } = {}) {
   return new Promise((resolve) => {
     const raw = net.connect(port, host);
     let s = raw;
@@ -75,7 +71,7 @@ function vlessAuthProbe(port, uuid, { host = '127.0.0.1', tls: useTls = false, s
       resolve({ ok, detail });
     };
     s.setTimeout(timeout);
-    const send = () => { opened = true; s.write(vlessHeader(uuid)); };
+    const send = () => { opened = true; s.write(buildAuthId(uuid)); };
     if (useTls) s.once('secureConnect', send); else s.once('connect', send);
     s.once('data', () => finish(false, 'unexpected_response_bytes'));
     s.once('close', () => finish(false, opened ? 'closed_after_handshake' : 'cannot_connect'));
@@ -267,26 +263,26 @@ async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
   try {
     const cfgPath = path.join(cdb.ROOT, 'config', 'sing-box.json');
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-    const tcpIn = cfg.inbounds.find((x) => x.tag === 'vless-tcp-in');
-    const wsIn = cfg.inbounds.find((x) => x.tag === 'vless-ws-in');
-    const hasUuid = !!tcpIn && tcpIn.users.some((u) => u.uuid === uuid);
-    await tcpConnect('127.0.0.1', control.vless_tcp_port || Number(tcpIn?.listen_port || 23955));
+    const tcpIn = cfg.inbounds.find((x) => x.tag === 'vmess-tcp-in');
+    const wsIn = cfg.inbounds.find((x) => x.tag === 'vmess-ws-in');
+    const hasUuid = !!tcpIn && tcpIn.type === 'vmess' && tcpIn.users.some((u) => u.uuid === uuid);
+    await tcpConnect('127.0.0.1', control.vmess_tcp_port || Number(tcpIn?.listen_port || 23955));
     await tcpConnect('127.0.0.1', control.singbox_ws_port || Number(wsIn?.listen_port || 23954));
-    out.push(item('vless_inbound', 'VLESS Inbound', hasUuid ? 'PASS' : 'FAIL',
+    out.push(item('vmess_inbound', 'VMess Inbound', hasUuid ? 'PASS' : 'FAIL',
       `sing-box TCP+WS inbounds listening, user configured=${hasUuid}`, '', '', Date.now() - t));
   } catch (e) {
-    out.push(item('vless_inbound', 'VLESS Inbound', 'FAIL', e.message,
+    out.push(item('vmess_inbound', 'VMess Inbound', 'FAIL', e.message,
       'sing-box TCP inbound không chạy hoặc thiếu UUID người dùng', 'Khởi động lại sing-box: bash scripts/restart.sh', Date.now() - t));
   }
 
   t = Date.now();
   try {
-    const good = await vlessAuthProbe(port, uuid, { host, tls: useTls, servername: sni });
-    const bad = await vlessAuthProbe(port, crypto.randomUUID(), { host, tls: useTls, servername: sni });
+    const good = await vmessAuthProbe(port, uuid, { host, tls: useTls, servername: sni });
+    const bad = await vmessAuthProbe(port, crypto.randomUUID(), { host, tls: useTls, servername: sni });
     const ok = good.ok && !bad.ok;
     out.push(item('auth', 'Authentication', ok ? 'PASS' : 'FAIL',
       `valid_uuid_stays_open=${good.ok} (${good.detail}), random_uuid_rejected=${!bad.ok} (${bad.detail})`,
-      ok ? '' : 'Không chứng minh được UUID được kiểm tra khi nhận VLESS',
+      ok ? '' : 'Không chứng minh được UUID được kiểm tra khi nhận VMess',
       ok ? '' : 'Kiểm tra sing-box users và UUID trong DB', Date.now() - t));
   } catch (e) {
     out.push(item('auth', 'Authentication', 'UNKNOWN', e.message, '', '', Date.now() - t));
@@ -298,9 +294,9 @@ async function runDiagnostics({ control, user, cdb, internalHealthUrl }) {
     try {
       const res = await timed(() => fetch(url, { signal: AbortSignal.timeout(4000) }), 5000);
       const body = await res.text();
-      const ok = res.ok && body.trim().startsWith('vless://') && body.includes(uuid);
+      const ok = res.ok && body.trim().startsWith('vmess://') && body.includes(uuid);
       out.push(item('subscription', 'Subscription Availability', ok ? 'PASS' : 'FAIL',
-        `HTTP ${res.status} from ${host}:${port}, vless_uri=${body.trim().startsWith('vless://')}, uuid_match=${body.includes(uuid)}`,
+        `HTTP ${res.status} from ${host}:${port}, vmess_uri=${body.trim().startsWith('vmess://')}, uuid_match=${body.includes(uuid)}`,
         ok ? '' : 'Endpoint public trả về subscription của instance/deployment khác hoặc account bị từ chối; UUID local không tồn tại ở endpoint đó',
         ok ? '' : 'Deploy code + DB/account này lên đúng host public, hoặc đổi hostname/port tới instance chứa tài khoản', Date.now() - t));
     } catch (e) {

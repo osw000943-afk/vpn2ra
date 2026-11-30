@@ -14,7 +14,8 @@ const { spawn, spawnSync } = require('node:child_process');
 const cdb = require('../control/db');
 const envcfg = require('../config/runtime');
 const api24 = require('../control/api24');
-const { parseVlessHeader, parseVlessDestination } = require('../control/vless-header');
+const { userKey, authCipherKey, buildAuthId, identifyUser, parseVmessHeader, vmessDestination,
+  crc32, fnv1a } = require('../control/vmess-header');
 
 const BASE = `http://127.0.0.1:${envcfg.control.app_port}`;
 const ROOT = cdb.ROOT;
@@ -36,20 +37,15 @@ async function api(p, { method = 'GET', body, cookie, csrf } = {}) {
   const data = await r.json().catch(() => ({}));
   return { status: r.status, data, cookie: sc ? sc.split(';')[0] : cookie };
 }
-function uuidBytes(hex) {
-  const h = hex.replace(/-/g, '');
-  return Buffer.from(h, 'hex');
+const TEST_UUID = 'b831381d-6324-4d53-ad4f-8cda48b30811';
+function vmessUsers(uuid = TEST_UUID) {
+  return [{ id: 4242, uuid, key: userKey(uuid) }];
 }
-function makeVlessHeader({ cmd = 1, type = 1, addr, port = 12345 }) {
-  const uuid = uuidBytes('b831381d63244d53ad4f8cda48b30811');
-  const address = type === 1 ? Buffer.from(addr.split('.').map((n) => Number(n)))
-    : type === 2 ? Buffer.concat([Buffer.from([addr.length]), Buffer.from(addr)])
-      : Buffer.from(addr, 'hex');
-  return Buffer.concat([
-    Buffer.from([0]), uuid, Buffer.from([0, cmd]),
-    (() => { const b = Buffer.alloc(2); b.writeUInt16BE(port); return b; })(),
-    Buffer.from([type]), address, Buffer.from('GET / HTTP/1.1\r\n\r\n')
-  ]);
+function decodeVmessName(uri) {
+  try {
+    const obj = JSON.parse(Buffer.from(String(uri).slice('vmess://'.length), 'base64').toString('utf8'));
+    return obj.ps || '';
+  } catch { return ''; }
 }
 
 async function readSse(url, cookie, ms = 2500) {
@@ -84,20 +80,33 @@ async function main() {
   if (!check('active friend accounts exist', users.length >= 2)) return finish();
   const friend1 = users[0], friend2 = users[1];
 
-  // --- 1. VLESS header accounting (unit) ---
-  const ipv4 = makeVlessHeader({ type: 1, addr: '127.0.0.1', port: 12345 });
-  const ipv4p = parseVlessHeader(ipv4);
-  check('IPv4 VLESS header bytes are exact', ipv4p?.headerBytes === 26, `headerBytes=${ipv4p?.headerBytes}`);
-  check('IPv4 destination parsed from command/port/atype/address',
-    ipv4p?.host === '127.0.0.1' && ipv4p?.port === 12345 && ipv4p?.cmd === 1,
-    `${ipv4p?.host}:${ipv4p?.port}`);
-  const domain = makeVlessHeader({ type: 2, addr: 'example.com', port: 9999 });
-  const dp = parseVlessHeader(domain);
-  check('domain VLESS header bytes are exact', dp?.headerBytes === 34, `headerBytes=${dp?.headerBytes}`);
-  check('domain destination parsed', dp?.host === 'example.com' && dp?.port === 9999 && dp?.kind === 'domain');
-  check('UDP commands are billable too', parseVlessHeader(makeVlessHeader({ cmd: 2, type: 1, addr: '8.8.8.8', port: 53 }))?.headerBytes === 26);
-  check('incomplete VLESS header returns null (wait for more bytes)', parseVlessHeader(ipv4.subarray(0, 20)) === null);
-  check('destination helper matches parser', parseVlessDestination(ipv4)?.host === '127.0.0.1');
+  // --- 1. VMess AEAD auth block: structure, CRC and user attribution (unit) ---
+  const auth = buildAuthId(TEST_UUID);
+  const identity = identifyUser(auth, vmessUsers());
+  check('VMess auth block is the expected 16 bytes', auth.length === 16, `len=${auth.length}`);
+  check('identifyUser() authenticates a valid VMess auth block', identity?.userId === 4242,
+    `userId=${identity?.userId}`);
+  check('identifyUser() accepts a precomputed command key',
+    identifyUser(auth, [{ id: 99, key: userKey(TEST_UUID),
+      authKey: authCipherKey(userKey(TEST_UUID)) }])?.userId === 99);
+  check('a different UUID cannot authenticate the same auth block',
+    identifyUser(auth, vmessUsers('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee')) === null);
+  check('truncated auth block returns null (wait for more bytes)',
+    identifyUser(auth.subarray(0, 12), vmessUsers()) === null);
+  const corrupt = Buffer.from(auth);
+  corrupt[5] ^= 0xff;
+  check('CRC failure rejects a tampered auth block', identifyUser(corrupt, vmessUsers()) === null);
+  const stale = buildAuthId(TEST_UUID, Math.floor(Date.now() / 1000) - 3600);
+  check('auth block outside the time window is rejected', identifyUser(stale, vmessUsers()) === null);
+  check('parseVmessHeader needs sealed length, nonce and header bytes',
+    parseVmessHeader(auth, identity) === null && parseVmessHeader(auth, null) === null);
+  check('vmessDestination is null until a complete handshake is buffered',
+    vmessDestination(identity, auth) === null);
+  check('auth CRC helper matches the standard CRC-32 check value',
+    crc32(Buffer.from('123456789')) === 0xcbf43926);
+  check('header checksum helper is deterministic',
+    fnv1a(Buffer.from('hello')) === fnv1a(Buffer.from('hello')) &&
+    fnv1a(Buffer.from('hello')) !== fnv1a(Buffer.from('hellp')));
 
   // --- 2. Concurrent uploads/downloads: no lost update, total = up + down ---
   const before = cdb.trafficTotalsAll();
@@ -210,10 +219,10 @@ async function main() {
     const srvs = await api('/api/friend/servers', { cookie: sess.cookie });
     const gaming = srvs.data.servers?.find((s) => s.id === 'gaming');
     const me = await api('/api/friend/me', { cookie: sess.cookie });
-    const name = gaming?.uri ? decodeURIComponent(new URL(gaming.uri).hash.slice(1)) : '';
+    const name = gaming?.uri ? decodeVmessName(gaming.uri) : '';
     check(`[${label}] Gaming server_name comes from metadata`, gaming?.server_name === 'Gaming' && gaming?.server_type === 'gaming');
-    check(`[${label}] Gaming URI fragment is "Gaming", not username`, name === 'Gaming',
-      `fragment=${name} display_name=${me.data.user?.display_name}`);
+    check(`[${label}] Gaming VMess link name ("ps") is "Gaming", not username`, name === 'Gaming',
+      `vmess_name=${name} display_name=${me.data.user?.display_name}`);
     check(`[${label}] Gaming node name is not the account display name`,
       name !== me.data.user?.display_name && name !== me.data.user?.username);
     check(`[${label}] owner_id is present but never used as display name`,

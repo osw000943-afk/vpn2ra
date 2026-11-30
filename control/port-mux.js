@@ -6,8 +6,8 @@
  * One TCP listener serves:
  *   - TLS (HTTPS + WSS) when a certificate is configured;
  *   - plain HTTP for loopback health checks (and optionally remote, opt-in);
- *   - plain VLESS TCP for backwards-compatible deployments;
- *   - VLESS-over-TLS (TLS is terminated here, decrypted VLESS is forwarded to
+ *   - plain VMess TCP (AEAD alterId=0);
+ *   - VMess-over-TLS (TLS is terminated here, decrypted VMess is forwarded to
  *     the loopback sing-box TCP inbound).
  *
  * TLS is never "faked": a missing/expired/mismatched certificate stops the
@@ -25,7 +25,7 @@ const cfg = runtime.control;
 const listenHost = cfg.app_host === '0.0.0.0' ? '0.0.0.0' : (cfg.app_host || '0.0.0.0');
 const listenPort = Number(cfg.app_port || 23952);
 const httpPort = Number(cfg.app_internal_port || 23950);
-const vlessPort = Number(cfg.vless_tcp_port || 23955);
+const vmessPort = Number(cfg.vmess_tcp_port || 23955);
 const HTTP_METHOD = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s/;
 const MAX_CONNECTIONS = Number(cfg.mux_max_connections || 4000);
 const CLASSIFY_TIMEOUT = Number(cfg.mux_classify_timeout_ms || 5000);
@@ -41,44 +41,42 @@ const tlsEnabled = !!tlsManager;
 let connections = 0;
 let active = 0;
 let httpCount = 0;
-let vlessCount = 0;
+let vmessCount = 0;
 let unknownCount = 0;
 let tlsCount = 0;
 let tlsRejected = 0;
 let lastReload = 0;
 let shuttingDown = false;
 const tlsSamples = [];
-const userByUuid = new Map();
+let vmessUsers = [];
 const pendingFlushes = new Set();
+
+const { userKey, identifyUser, parseVmessHeader, vmessDestination } = require('./vmess-header');
 
 function reloadUsers() {
   lastReload = Date.now();
-  const next = new Map();
   try {
-    for (const r of cdb.db.prepare(`SELECT v.uuid, u.id FROM vpn_clients v
-      JOIN users u ON u.id=v.user_id WHERE u.revoked_at IS NULL AND u.enabled=1 AND u.exhausted=0`).all()) {
-      next.set(String(r.uuid).replace(/-/g, ''), Number(r.id));
-    }
-    userByUuid.clear();
-    for (const [k, v] of next) userByUuid.set(k, v);
+    vmessUsers = cdb.db.prepare(`SELECT v.uuid, u.id FROM vpn_clients v
+      JOIN users u ON u.id=v.user_id WHERE u.revoked_at IS NULL AND u.enabled=1 AND u.exhausted=0`).all()
+      .map((r) => {
+        const uuid = String(r.uuid);
+        return { id: Number(r.id), uuid, key: userKey(uuid) };
+      });
   } catch (e) { process.stderr.write(`port-mux user reload failed: ${e.message}\n`); }
 }
 
-function lookupUser(uuidHex) {
-  let userId = userByUuid.get(uuidHex) || null;
-  if (userId) return userId;
-  // Accounts can be created/rotated after the periodic reload; refresh on a miss
-  // (throttled so unauthenticated UUID floods cannot hammer SQLite).
+function identify(head) {
+  const identity = identifyUser(head, vmessUsers);
+  if (identity) return identity;
+  // Accounts can be created/rotated after the periodic reload; refresh on a
+  // miss (throttled so unauthenticated handshake floods cannot hammer SQLite).
   if (Date.now() - lastReload > 250) reloadUsers();
-  userId = userByUuid.get(uuidHex) || null;
-  return userId;
+  return identifyUser(head, vmessUsers);
 }
 
 reloadUsers();
 const userReloadTimer = setInterval(reloadUsers, 5000);
 userReloadTimer.unref();
-
-const { parseVlessHeader, parseVlessDestination } = require('./vless-header');
 
 const DEST_LOG = path.join(cdb.ROOT, 'logs', 'destination.log');
 function logDestination(userId, dest, via) {
@@ -105,14 +103,13 @@ function classify(head) {
     if (!head.includes('\r\n\r\n')) return null;
     return { kind: 'http', first: head };
   }
-  if (head.length < 18) return null;
-  const userId = lookupUser(head.subarray(1, 17).toString('hex'));
-  if (!userId) return { kind: 'unknown', first: head };
-  // Wait until the whole request header is buffered. Deciding at 18 bytes
-  // left headerBytes=0, so VLESS framing was billed as user payload.
-  const parsed = parseVlessHeader(head);
+  const identity = identify(head);
+  if (!identity) return head.length >= 16 ? { kind: 'unknown', first: head } : null;
+  // Wait until the whole VMess AEAD header is buffered. Deciding at the auth
+  // block left headerBytes=0, so VMess framing was billed as user payload.
+  const parsed = parseVmessHeader(head, identity);
   if (!parsed) return null;
-  return { kind: 'vless', first: head, userId, headerBytes: parsed.headerBytes,
+  return { kind: 'vmess', first: head, userId: identity.userId, headerBytes: parsed.headerBytes,
     destination: { host: parsed.host, port: parsed.port, kind: parsed.kind } };
 }
 
@@ -124,9 +121,9 @@ function pipe(client, decision, meta = {}) {
   const first = kind === 'http'
     ? withClientIp(decision.first, client.remoteAddress, tlsExtra)
     : decision.first;
-  const targetPort = kind === 'http' ? httpPort : vlessPort;
-  if (kind === 'vless' && userId) {
-    logDestination(userId, decision.destination || parseVlessDestination(decision.first), meta.tls ? 'vless-tls' : 'vless-tcp');
+  const targetPort = kind === 'http' ? httpPort : vmessPort;
+  if (kind === 'vmess' && userId) {
+    logDestination(userId, decision.destination, meta.tls ? 'vmess-tls' : 'vmess-tcp');
   }
   let stats = null;
   if (userId && first && first.length > headerBytes) {
@@ -142,7 +139,7 @@ function pipe(client, decision, meta = {}) {
     if (du > 0 || dd > 0 || dov > 0) {
       try {
         const ts = stats.lastTrafficAt ? new Date(stats.lastTrafficAt).toISOString() : undefined;
-        cdb.recordTraffic(userId, du, dd, meta.tls ? 'vless-tls-mux' : 'vless-tcp-mux', ts, dov);
+        cdb.recordTraffic(userId, du, dd, meta.tls ? 'vmess-tls-mux' : 'vmess-tcp-mux', ts, dov);
         stats.flushedUp = stats.up;
         stats.flushedDown = stats.down;
         stats.flushedOverhead = stats.overhead;
@@ -191,7 +188,7 @@ function pipe(client, decision, meta = {}) {
   target.once('close', doneClient);
   target.once('error', doneClient);
   if (kind === 'http') httpCount++;
-  else if (kind === 'vless') vlessCount++;
+  else if (kind === 'vmess') vmessCount++;
   else unknownCount++;
 }
 
@@ -225,10 +222,16 @@ function handleStream(stream, meta = {}) {
         settled = true;
         stream.removeListener('readable', onReadable);
         cleanup();
-        // Even a header we cannot parse must keep its account attribution;
-        // otherwise the session forwards traffic with zero billing.
-        const userId = head.length >= 18 ? lookupUser(head.subarray(1, 17).toString('hex')) : null;
-        pipe(stream, userId ? { kind: 'vless', first: head, userId, headerBytes: 0 } : { kind: 'unknown', first: head }, meta);
+        // Even a header we cannot parse fully must keep its account
+        // attribution; otherwise the session forwards traffic with zero
+        // billing. An authenticated VMess auth block is enough to identify it.
+        const identity = identify(head);
+        if (identity) {
+          pipe(stream, { kind: 'vmess', first: head, userId: identity.userId, headerBytes: 0,
+            destination: vmessDestination(identity, head) }, meta);
+        } else {
+          pipe(stream, { kind: 'unknown', first: head }, meta);
+        }
         return;
       }
     }
@@ -346,7 +349,7 @@ function statusSnapshot() {
       p95_handshake_ms: samples.length ? +samples.slice().sort((a, b) => a - b)[Math.floor(samples.length * 0.95)].toFixed(2) : 0,
       cert: tlsManager.status()
     } : { enabled: false },
-    connections: { active, total: connections, http: httpCount, vless: vlessCount, unknown: unknownCount },
+    connections: { active, total: connections, http: httpCount, vmess: vmessCount, unknown: unknownCount },
     limits: { max_connections: MAX_CONNECTIONS, classify_timeout_ms: CLASSIFY_TIMEOUT, idle_timeout_ms: IDLE_TIMEOUT }
   };
 }
@@ -366,7 +369,7 @@ writeStatus();
 
 server.listen(listenPort, listenHost, 511, () => {
   const tlsText = tlsEnabled ? ` tls=on(${cfg.tls_hostname || cfg.tls_hostnames.join(',') || 'sni-check'})` : ' tls=off';
-  process.stdout.write(`tiktunnel-port-mux listening on ${listenHost}:${listenPort} http=${httpPort} vless=${vlessPort}${tlsText}\n`);
+  process.stdout.write(`tiktunnel-port-mux listening on ${listenHost}:${listenPort} http=${httpPort} vmess=${vmessPort}${tlsText}\n`);
   if (tlsEnabled) process.stdout.write(`tls certificate valid until ${tlsManager.info.valid_to}\n`);
 });
 

@@ -8,7 +8,7 @@
  * request. It never treats the hostname as a VPN relay, never forwards user
  * traffic to it, and never spoofs another application's identity.
  *
- * A VMess/VLESS client profile needs four independent values:
+ * A VMess client profile needs four independent values:
  *   server_address  = the IP/hostname the TCP connection is made to
  *   HTTP Host       = the Host header sent after the connection is established
  *   TLS SNI         = the name sent in the TLS ClientHello

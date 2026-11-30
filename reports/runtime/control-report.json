@@ -1,9 +1,9 @@
 {
   "schema": "tiktunnel.optimization-report.v1",
-  "generated_at": "2026-11-30T00:53:40.990Z",
+  "generated_at": "2026-11-30T11:29:42.409Z",
   "product": {
     "name": "TikTunnl",
-    "version": "2.3.6"
+    "version": "2.3.7"
   },
   "uptime_s": 5,
   "runtime": {
@@ -36,13 +36,13 @@
     "port": 443,
     "timeout_ms": 8000,
     "latest": {
-      "id": 100,
-      "ts": "2026-11-30T00:53:40.972Z",
+      "id": 136,
+      "ts": "2026-11-30T11:29:42.391Z",
       "target": "api24-normal-alisg.tiktokv.com",
       "status": "CDN_EDGE_NO_WEBSOCKET_RELAY",
       "verdict": "evidence",
-      "measured_at": "2026-11-30T00:53:40.971Z",
-      "duration_ms": 69,
+      "measured_at": "2026-11-30T11:29:42.390Z",
+      "duration_ms": 77,
       "classification": {
         "cloudflare": true,
         "role": "cloudflare_cdn_edge",
@@ -80,53 +80,53 @@
             "C": "US",
             "O": "DigiCert Inc",
             "OU": "www.digicert.com",
-            "CN": "RapidSSL TLS RSA CA G1"
+            "CN": "GeoTrust TLS RSA CA G1"
           },
           "san": "DNS:*.tiktokv.com, DNS:tiktokv.com",
-          "valid_from": "May 20 00:00:00 2026 GMT",
-          "valid_to": "Dec  4 23:59:59 2026 GMT",
-          "fingerprint256": "B9:7F:CB:88:79:1B:7F:55:4D:E6:1F:50:B0:EE:B6:2C:CA:7C:75:FF:C5:58:59:12:4A:91:B3:2D:C2:21:0D:EE"
+          "valid_from": "Nov 26 00:00:00 2026 GMT",
+          "valid_to": "Jun 12 23:59:59 2027 GMT",
+          "fingerprint256": "3E:BA:C4:33:9B:50:84:06:66:75:7A:EC:0B:65:C4:8F:FA:52:23:0D:D6:92:AB:96:C3:02:B8:7A:BA:2E:60:57"
         }
       },
       "http1": {
         "ok": true,
-        "ms": 37.15,
+        "ms": 57.68,
         "path": "/",
         "http_version": "1.1",
         "status": 404,
         "server": "cloudflare",
-        "cf_ray": "a625e062db2cd976-SIN",
+        "cf_ray": "a62984107a6bf93a-SIN",
         "content_type": "text/html",
         "alt_svc": "h3=\":443\"; ma=86400"
       },
       "http2": {
         "ok": true,
-        "ms": 55.56,
+        "ms": 47.66,
         "path": "/",
         "status": 404,
         "server": "cloudflare",
-        "cf_ray": "a625e062e99b6c05-SIN",
+        "cf_ray": "a62984106e0b5fde-SIN",
         "content_type": "text/html",
         "alt_svc": "h3=\":443\"; ma=86400"
       },
       "websocket": {
         "root": {
           "ok": true,
-          "ms": 27.95,
+          "ms": 34.91,
           "path": "/",
           "status": 404,
           "upgraded": false,
           "server": "cloudflare",
-          "cf_ray": "a625e062da470fb7-SIN"
+          "cf_ray": "a62984107dc7ff8d-SIN"
         },
         "vpn_path": {
           "ok": true,
-          "ms": 38.65,
+          "ms": 40.49,
           "path": "/vpn",
           "status": 404,
           "upgraded": false,
           "server": "cloudflare",
-          "cf_ray": "a625e062d82a3362-SIN"
+          "cf_ray": "a62984106cfa6905-SIN"
         }
       },
       "bench": null
@@ -136,15 +136,15 @@
   },
   "accounting": {
     "account": {
-      "up": 137065,
-      "down": 723032458,
-      "total": 723169523
+      "up": 171805,
+      "down": 633415269,
+      "total": 633587074
     },
     "measured": {
-      "up": 89401,
-      "down": 722886730,
-      "overhead": 3352,
-      "total": 722976131
+      "up": 124141,
+      "down": 633269541,
+      "overhead": 6094,
+      "total": 633393682
     },
     "drift": {
       "up": 47664,
@@ -163,16 +163,16 @@
     "ws_proxy": true
   },
   "process": {
-    "pid": 37659,
-    "rss_kb": 111348,
+    "pid": 64884,
+    "rss_kb": 111136,
     "fd_count": 32,
     "uptime_s": 5,
-    "cpu_pct": 62.59
+    "cpu_pct": 56.93
   },
   "host": {
-    "ram_used_kb": 5355036,
+    "ram_used_kb": 4553060,
     "ram_total_kb": 8132872,
-    "disk_free": 18207490048,
+    "disk_free": 17005068288,
     "disk_total": 33636024320
   },
   "ws": {
@@ -192,10 +192,10 @@
       "total": 0
     },
     "observed_total_bytes": {
-      "up": 89401,
-      "down": 722886730,
-      "overhead": 3352,
-      "total": 722976131
+      "up": 124141,
+      "down": 633269541,
+      "overhead": 6094,
+      "total": 633393682
     },
     "max_connections": 2000,
     "max_connections_per_user": 8,
@@ -205,9 +205,9 @@
     "tcp_keepalive_ms": 20000
   },
   "traffic": {
-    "up": 89401,
-    "down": 722886730,
-    "total": 722976131
+    "up": 124141,
+    "down": 633269541,
+    "total": 633393682
   },
   "accounts": {
     "friends": 2,
@@ -215,7 +215,7 @@
   },
   "research_runs": [
     {
-      "ts": "2026-11-30T00:53:40.972Z",
+      "ts": "2026-11-30T11:29:42.391Z",
       "branch": "api24",
       "target": "api24-normal-alisg.tiktokv.com",
       "kind": "api24_probe",
@@ -223,7 +223,7 @@
       "verdict": "evidence"
     },
     {
-      "ts": "2026-11-30T00:53:39.690Z",
+      "ts": "2026-11-30T11:29:41.015Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",
@@ -231,7 +231,7 @@
       "verdict": "observed"
     },
     {
-      "ts": "2026-11-30T00:53:39.647Z",
+      "ts": "2026-11-30T11:29:40.934Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -239,7 +239,7 @@
       "verdict": "testing"
     },
     {
-      "ts": "2026-11-30T00:53:39.640Z",
+      "ts": "2026-11-30T11:29:40.930Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -247,7 +247,7 @@
       "verdict": "unverified"
     },
     {
-      "ts": "2026-11-30T00:52:23.890Z",
+      "ts": "2026-11-30T11:27:37.352Z",
       "branch": "api24",
       "target": "api24-normal-alisg.tiktokv.com",
       "kind": "api24_probe",
@@ -255,7 +255,7 @@
       "verdict": "evidence"
     },
     {
-      "ts": "2026-11-30T00:52:22.664Z",
+      "ts": "2026-11-30T11:27:36.084Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",
@@ -263,7 +263,7 @@
       "verdict": "observed"
     },
     {
-      "ts": "2026-11-30T00:52:22.617Z",
+      "ts": "2026-11-30T11:27:36.037Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -271,7 +271,7 @@
       "verdict": "testing"
     },
     {
-      "ts": "2026-11-30T00:52:22.613Z",
+      "ts": "2026-11-30T11:27:36.033Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -279,7 +279,7 @@
       "verdict": "unverified"
     },
     {
-      "ts": "2026-11-30T00:51:14.772Z",
+      "ts": "2026-11-30T11:25:39.765Z",
       "branch": "api24",
       "target": "api24-normal-alisg.tiktokv.com",
       "kind": "api24_probe",
@@ -287,7 +287,7 @@
       "verdict": "evidence"
     },
     {
-      "ts": "2026-11-30T00:51:13.533Z",
+      "ts": "2026-11-30T11:25:38.338Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",
@@ -295,7 +295,7 @@
       "verdict": "observed"
     },
     {
-      "ts": "2026-11-30T00:51:13.488Z",
+      "ts": "2026-11-30T11:25:38.292Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -303,7 +303,7 @@
       "verdict": "testing"
     },
     {
-      "ts": "2026-11-30T00:51:13.485Z",
+      "ts": "2026-11-30T11:25:38.286Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -311,7 +311,7 @@
       "verdict": "unverified"
     },
     {
-      "ts": "2026-11-30T00:48:47.561Z",
+      "ts": "2026-11-30T10:58:44.159Z",
       "branch": "api24",
       "target": "api24-normal-alisg.tiktokv.com",
       "kind": "api24_probe",
@@ -319,7 +319,7 @@
       "verdict": "evidence"
     },
     {
-      "ts": "2026-11-30T00:48:43.399Z",
+      "ts": "2026-11-30T10:58:41.317Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",
@@ -327,7 +327,7 @@
       "verdict": "observed"
     },
     {
-      "ts": "2026-11-30T00:48:43.357Z",
+      "ts": "2026-11-30T10:58:41.276Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -335,7 +335,7 @@
       "verdict": "testing"
     },
     {
-      "ts": "2026-11-30T00:48:43.353Z",
+      "ts": "2026-11-30T10:58:41.273Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -343,7 +343,7 @@
       "verdict": "unverified"
     },
     {
-      "ts": "2026-11-30T00:32:36.144Z",
+      "ts": "2026-11-30T03:33:55.762Z",
       "branch": "api24",
       "target": "api24-normal-alisg.tiktokv.com",
       "kind": "api24_probe",
@@ -351,7 +351,7 @@
       "verdict": "evidence"
     },
     {
-      "ts": "2026-11-30T00:32:34.917Z",
+      "ts": "2026-11-30T03:33:54.378Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",
@@ -359,7 +359,7 @@
       "verdict": "observed"
     },
     {
-      "ts": "2026-11-30T00:32:34.878Z",
+      "ts": "2026-11-30T03:33:54.340Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -367,7 +367,7 @@
       "verdict": "testing"
     },
     {
-      "ts": "2026-11-30T00:32:34.871Z",
+      "ts": "2026-11-30T03:33:54.336Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -375,7 +375,7 @@
       "verdict": "unverified"
     },
     {
-      "ts": "2026-11-30T00:06:48.531Z",
+      "ts": "2026-11-30T03:30:44.914Z",
       "branch": "api24",
       "target": "api24-normal-alisg.tiktokv.com",
       "kind": "api24_probe",
@@ -383,7 +383,7 @@
       "verdict": "evidence"
     },
     {
-      "ts": "2026-11-30T00:06:47.213Z",
+      "ts": "2026-11-30T03:30:43.543Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",
@@ -391,7 +391,7 @@
       "verdict": "observed"
     },
     {
-      "ts": "2026-11-30T00:06:47.175Z",
+      "ts": "2026-11-30T03:30:43.507Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -399,7 +399,7 @@
       "verdict": "testing"
     },
     {
-      "ts": "2026-11-30T00:06:47.172Z",
+      "ts": "2026-11-30T03:30:43.501Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -407,7 +407,7 @@
       "verdict": "unverified"
     },
     {
-      "ts": "2026-11-30T00:05:12.175Z",
+      "ts": "2026-11-30T03:29:12.382Z",
       "branch": "api24",
       "target": "api24-normal-alisg.tiktokv.com",
       "kind": "api24_probe",
@@ -415,7 +415,7 @@
       "verdict": "evidence"
     },
     {
-      "ts": "2026-11-30T00:05:10.816Z",
+      "ts": "2026-11-30T03:29:10.957Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",
@@ -423,7 +423,7 @@
       "verdict": "observed"
     },
     {
-      "ts": "2026-11-30T00:05:10.776Z",
+      "ts": "2026-11-30T03:29:10.867Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -431,7 +431,7 @@
       "verdict": "testing"
     },
     {
-      "ts": "2026-11-30T00:05:10.773Z",
+      "ts": "2026-11-30T03:29:10.860Z",
       "branch": "t15kn",
       "target": "friend1",
       "kind": "carrier_reconciliation",
@@ -439,7 +439,7 @@
       "verdict": "unverified"
     },
     {
-      "ts": "2026-11-29T18:02:41.285Z",
+      "ts": "2026-11-30T03:25:04.037Z",
       "branch": "api24",
       "target": "api24-normal-alisg.tiktokv.com",
       "kind": "api24_probe",
@@ -447,7 +447,7 @@
       "verdict": "evidence"
     },
     {
-      "ts": "2026-11-29T18:02:39.947Z",
+      "ts": "2026-11-30T03:25:02.664Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",

@@ -57,7 +57,7 @@ async function main() {
     sni.validateField('wsHost', '127.0.0.1', {}).ok);
   check('host parser rejects injection', !sni.normalizeHost('bad host!').ok && !sni.normalizeHost('a..b').ok);
 
-  const baseCtx = { tls: true, network: 'ws', protocol: 'vless' };
+  const baseCtx = { tls: true, network: 'ws', protocol: 'vmess' };
   const badVerify = sni.validate({ customSniEnabled: true, sni: 'cdn.example.com', tlsVerification: false }, baseCtx);
   check('TLS verification cannot be disabled',
     !badVerify.ok && badVerify.errors.some((e) => e.code === 'tls_verification_required'));
@@ -67,10 +67,10 @@ async function main() {
   check('WS path must start with /', !badPath.ok && badPath.errors[0].code === 'invalid_ws_path');
   const ss = sni.validate({ customSniEnabled: true, sni: 'cdn.example.com' }, { tls: true, network: 'tcp', protocol: 'shadowsocks' });
   check('Shadowsocks reports SNI unsupported', !ss.ok && ss.errors[0].code === 'sni_unsupported_protocol');
-  const noTls = sni.validate({ customSniEnabled: true, sni: 'cdn.example.com' }, { tls: false, network: 'tcp', protocol: 'vless' });
+  const noTls = sni.validate({ customSniEnabled: true, sni: 'cdn.example.com' }, { tls: false, network: 'tcp', protocol: 'vmess' });
   check('SNI without TLS warns instead of enabling TLS',
     noTls.ok && noTls.warnings.some((w) => w.code === 'sni_ignored_without_tls'));
-  const onTcp = sni.validate({ wsHost: 'cdn.example.com' }, { tls: true, network: 'tcp', protocol: 'vless' });
+  const onTcp = sni.validate({ wsHost: 'cdn.example.com' }, { tls: true, network: 'tcp', protocol: 'vmess' });
   check('WS fields on TCP warn about incompatibility',
     onTcp.warnings.some((w) => w.code === 'ws_fields_ignored_on_tcp'));
   const emptyCustom = sni.validate({ customSniEnabled: true }, baseCtx);
@@ -127,7 +127,7 @@ async function main() {
     server.includes("app.put('/api/vpn/connection-config'") && server.includes("app.get('/api/vpn/connection-config'"));
   check('server exposes WS domain diagnostics API', server.includes("app.post('/api/vpn/diagnostics/ws-domain'"));
   check('custom SNI is applied to URI and profile',
-    server.includes('eff.sni || ep.sni || ep.host') && server.includes('server_name: eff.tlsServerName || eff.sni || ep.sni'));
+    server.includes("sni: tls ? (eff.sni || ep.sni || '') : ''") && server.includes('server_name: eff.tlsServerName || eff.sni || ep.sni'));
   check('connection state requires real bytes', server.includes('bytesObserved: stats.used_bytes'));
   check('browser loads shared config modules', html.includes('/shared/sni-config.js') && html.includes('/shared/connection-state.js'));
 

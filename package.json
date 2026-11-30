@@ -2,7 +2,7 @@
   "name": "tiktunnel-control",
   "version": "2.3.7",
   "private": true,
-  "description": "Rootless TikTunnel Control: Fastify + SQLite + sing-box VLESS-WS, admin/friend dashboards and real-traffic quotas",
+  "description": "Rootless TikTunnel Control: Fastify + SQLite + sing-box VMess, admin/friend dashboards and real-traffic quotas",
   "type": "commonjs",
   "scripts": {
     "start": "bash scripts/start.sh",

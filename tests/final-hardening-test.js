@@ -8,7 +8,8 @@ const http = require('node:http');
 const cdb = require('../control/db');
 const exp = require('../config-export');
 const { wsUpgradeProbe } = require('../control/ws-probe');
-const { parseVlessHeader } = require('../control/vless-header');
+const { userKey, authCipherKey, buildAuthId, identifyUser, parseVmessHeader, vmessDestination,
+  crc32, fnv1a } = require('../control/vmess-header');
 
 const ROOT = cdb.ROOT;
 const results = [];
@@ -48,28 +49,41 @@ async function main() {
   const invalid = await wsUpgradeProbe('http://:23952', '/vpn/t');
   check('WS probe never throws on an invalid origin', invalid.ok === false && !!invalid.reason, invalid.reason || '');
 
-  // --- VLESS header parser: IPv6 text and Mux overhead ---
-  const ipv6 = Buffer.concat([
-    Buffer.from([0]), Buffer.alloc(16), Buffer.from([0, 1]),
-    Buffer.from([0x1f, 0x02]), Buffer.from([3]),
-    Buffer.from('20010db8000000000000000000000001', 'hex'), Buffer.from('GET / HTTP/1.1')
-  ]);
-  const parsed = parseVlessHeader(ipv6);
-  check('IPv6 destination is zero-padded', parsed?.host === '2001:0db8:0000:0000:0000:0000:0000:0001', parsed?.host || '');
-  const muxHeader = Buffer.concat([Buffer.from([0]), Buffer.alloc(16), Buffer.from([0, 3, 0x01, 0xbb]), Buffer.alloc(4)]);
-  check('Mux/Rvs header includes the two port bytes', parseVlessHeader(muxHeader)?.headerBytes === 21,
-    String(parseVlessHeader(muxHeader)?.headerBytes));
+  // --- VMess AEAD auth parser: key derivation, CRC and header structure ---
+  const TEST_UUID = 'b831381d-6324-4d53-ad4f-8cda48b30811';
+  const auth = buildAuthId(TEST_UUID);
+  const parsed = identifyUser(auth, [{ id: 7, uuid: TEST_UUID }]);
+  check('VMess auth block authenticates its user', parsed?.userId === 7, `userId=${parsed?.userId}`);
+  check('precomputed command key path authenticates without a UUID',
+    identifyUser(auth, [{ id: 8, key: userKey(TEST_UUID),
+      authKey: authCipherKey(userKey(TEST_UUID)) }])?.userId === 8);
+  check('auth block length is exact', auth.length === 16, String(auth.length));
+  const corrupted = Buffer.from(auth);
+  corrupted[11] ^= 0x01;
+  check('tampered auth block fails CRC verification',
+    identifyUser(corrupted, [{ id: 7, uuid: TEST_UUID }]) === null);
+  check('sealed VMess header cannot be parsed from an auth-only prefix',
+    parseVmessHeader(auth, parsed) === null && vmessDestination(parsed, auth) === null);
+  check('CRC-32 and FNV-1a helpers are stable',
+    crc32(Buffer.from('123456789')) === 0xcbf43926 &&
+    fnv1a(Buffer.from('example.com')) === fnv1a(Buffer.from('example.com')));
 
   // --- SNI rewriting: duplicate / mixed case / fragment ---
   const uuid = 'b831381d-6324-4d53-ad4f-8cda48b30811';
-  const baseUri = `vless://${uuid}@vpn.example.com:443?security=tls&type=tcp&sni=old.example.com&sni=evil.example.com#Gaming%20Pro`;
+  const decodeLink = (uri) => JSON.parse(Buffer.from(String(uri).slice('vmess://'.length), 'base64').toString('utf8'));
+  const duplicateSniJson = `{"v":"2","ps":"Gaming Pro","add":"vpn.example.com","port":"443","id":"${uuid}",` +
+    `"aid":"0","scy":"auto","net":"tcp","type":"none","host":"","path":"","tls":"tls",` +
+    `"sni":"old.example.com","sni":"evil.example.com"}`;
+  const baseUri = `vmess://${Buffer.from(duplicateSniJson).toString('base64')}`;
   const dup = exp.serialize({ server_name: 'Gaming Pro', uri: baseUri }, 'v2box', { sni: 'new.example.com' });
-  check('manual SNI removes duplicate sni parameters', dup.ok &&
-    new URL(dup.uri).searchParams.getAll('sni').join(',') === 'new.example.com', dup.error || '');
-  check('manual SNI preserves the fragment', dup.ok && dup.uri.endsWith('#Gaming%20Pro'));
-  const mixed = exp.serialize({ server_name: 'Gaming Pro', uri: baseUri.replace('sni=', 'SNI=') }, 'v2box', { sni: 'new.example.com' });
-  check('mixed-case SNI is parsed and replaced once', mixed.ok &&
-    !/SNI=/.test(mixed.uri) && new URL(mixed.uri).searchParams.getAll('sni').join(',') === 'new.example.com',
+  const dupObj = dup.ok ? decodeLink(dup.uri) : null;
+  check('manual SNI collapses duplicate sni fields to one', dup.ok &&
+    dupObj?.sni === 'new.example.com' && JSON.stringify(dupObj).match(/"sni":/g)?.length === 1, dup.error || '');
+  check('manual SNI preserves the VMess node name (ps)', dup.ok && dupObj?.ps === 'Gaming Pro');
+  const mixed = exp.serialize({ server_name: 'Gaming Pro', uri: baseUri }, 'v2box', { sni: 'NEW.Example.COM' });
+  const mixedObj = mixed.ok ? decodeLink(mixed.uri) : null;
+  check('mixed-case SNI override is normalised and written once', mixed.ok &&
+    mixedObj?.sni === 'new.example.com' && JSON.stringify(mixedObj).match(/"sni":/g)?.length === 1,
     mixed.error || '');
 
   // --- Quota actions: reset clears exhausted, reduce cannot grant unlimited ---
@@ -98,9 +112,11 @@ async function main() {
   check('WS upgrade handler accepts configured ws_path', /wsPrefixes\.some/.test(server) && /control\.ws_path/.test(server));
   check('cookie_secure uses nullish coalescing', /TIKTUNNEL_COOKIE_SECURE \?\? fileControl\.cookie_secure \?\? 'auto'/.test(runtime));
   check('concurrent VPN lifecycle actions are rejected', /vpnActionPending/.test(server));
-  check('TCP fallback keeps TLS semantics and applies custom SNI', /security=tls&sni=\$\{encodeURIComponent\(eff\.sni \|\| ep\.sni \|\| ep\.host\)\}/.test(server));
-  check('oversized VLESS headers keep account attribution', /cap = HTTP_METHOD[\s\S]{0,120}1024/.test(mux) &&
-    /headerBytes: 0 \}/.test(mux));
+  check('TCP fallback VMess link keeps TLS semantics and custom SNI',
+    /tls: tls \? 'tls' : ''/.test(server) && /sni: tls \? \(eff\.sni \|\| ep\.sni \|\| ''\)/.test(server));
+  check('oversized VMess headers keep account attribution', /cap = HTTP_METHOD[\s\S]{0,120}1024/.test(mux) &&
+    /const identity = identify\(head\)/.test(mux) && /headerBytes: 0,/.test(mux) &&
+    /parseVmessHeader\(head, identity\)/.test(mux));
   check('quota reset clears exhausted in one statement', /ELSE 0 END WHERE id=\?/.test(dbCode));
 
   // --- Frontend guards (static) ---

@@ -21,7 +21,7 @@ function source(overrides = {}) {
   return {
     id: 'gaming', server_name: 'Gaming', server_type: 'gaming', kind: 'gaming',
     uri: exp.uri.fromConfig({
-      protocol: 'vless', uuid: UUID, server: 'vpn.tiktunnel.example', port: 23952,
+      protocol: 'vmess', uuid: UUID, server: 'vpn.tiktunnel.example', port: 23952,
       network: 'tcp', tls: false, name: 'Gaming', ...overrides
     }),
     profile: null
@@ -34,31 +34,31 @@ function decodeVMess(uri) {
 async function main() {
   console.log('=== Config export (Shadowrocket / V2BOX) ===');
 
-  // --- VLESS valid, current plaintext TCP config ---
-  const vless = source();
+  // --- VMess valid, current plaintext TCP config ---
+  const primary = source();
   for (const app of ['shadowrocket', 'v2box']) {
-    const r = exp.serialize(vless, app);
-    check(`[${app}] VLESS TCP config is accepted`, r.ok && r.protocol === 'vless' && r.network === 'tcp', r.error || '');
-    check(`[${app}] TLS is not invented when source has no TLS`, r.ok && r.tls === false && !/security=tls/.test(r.uri));
-    check(`[${app}] UUID / host / port are preserved`, r.ok && r.uri.includes(UUID) && r.server === 'vpn.tiktunnel.example' && r.port === 23952);
-    check(`[${app}] display name comes from server metadata`, r.ok && r.server_name === 'Gaming' && r.uri.endsWith('#Gaming'));
+    const r = exp.serialize(primary, app);
+    check(`[${app}] VMess TCP config is accepted`, r.ok && r.protocol === 'vmess' && r.network === 'tcp', r.error || '');
+    check(`[${app}] TLS is not invented when source has no TLS`, r.ok && r.tls === false && decodeVMess(r.uri).tls === '');
+    check(`[${app}] UUID / host / port are preserved`, r.ok && decodeVMess(r.uri).id === UUID && r.server === 'vpn.tiktunnel.example' && r.port === 23952);
+    check(`[${app}] display name comes from server metadata`, r.ok && r.server_name === 'Gaming' && decodeVMess(r.uri).ps === 'Gaming');
   }
 
   // --- WebSocket + TLS: SNI, Host and path survive ---
   const ws = {
     ...source(),
     uri: exp.uri.fromConfig({
-      protocol: 'vless', uuid: UUID2, server: 'vpn.example.com', port: 443,
+      protocol: 'vmess', uuid: UUID2, server: 'vpn.example.com', port: 443,
       network: 'ws', tls: true, sni: 'vpn.example.com', host: 'vpn.example.com',
       path: '/vpn/token.device', name: 'Gaming'
     })
   };
   for (const app of ['shadowrocket', 'v2box']) {
     const r = exp.serialize(ws, app);
-    check(`[${app}] WebSocket/TLS VLESS config is accepted`, r.ok && r.network === 'ws' && r.tls === true);
-    check(`[${app}] SNI preserved`, r.ok && r.sni === 'vpn.example.com' && r.uri.includes('sni=vpn.example.com'));
-    check(`[${app}] HTTP Host preserved`, r.ok && r.http_host === 'vpn.example.com' && r.uri.includes('host=vpn.example.com'));
-    check(`[${app}] path preserved`, r.ok && r.path === '/vpn/token.device' && r.uri.includes('path=%2Fvpn%2Ftoken.device'));
+    check(`[${app}] WebSocket/TLS VMess config is accepted`, r.ok && r.network === 'ws' && r.tls === true);
+    check(`[${app}] SNI preserved`, r.ok && r.sni === 'vpn.example.com' && decodeVMess(r.uri).sni === 'vpn.example.com');
+    check(`[${app}] HTTP Host preserved`, r.ok && r.http_host === 'vpn.example.com' && decodeVMess(r.uri).host === 'vpn.example.com');
+    check(`[${app}] path preserved`, r.ok && r.path === '/vpn/token.device' && decodeVMess(r.uri).path === '/vpn/token.device');
   }
 
   // --- VMess valid ---
@@ -106,31 +106,32 @@ async function main() {
   ];
   for (const m of matrix) {
     const r = exp.serialize(source({ ...m, server: 'm.example.com', port: 443, sni: 'm.example.com', host: 'm.example.com', path: '/p' }), 'v2box');
+    const o = r.ok ? decodeVMess(r.uri) : {};
     check(`transport=${m.network} tls=${m.tls} exported verbatim`,
       r.ok && r.network === m.network && r.tls === m.tls &&
-      (/security=tls/.test(r.uri) === m.tls) && (/type=ws/.test(r.uri) === (m.network === 'ws')));
+      (o.tls === (m.tls ? 'tls' : '')) && (o.net === m.network));
   }
 
   // --- Missing / invalid data must fail loudly ---
   const missingUuid = exp.serialize({
-    protocol: 'vless', server: 'x.example.com', port: 443, network: 'tcp', tls: false
+    protocol: 'vmess', server: 'x.example.com', port: 443, network: 'tcp', tls: false
   }, 'shadowrocket');
   check('missing UUID is rejected, not replaced with a fake value',
     !missingUuid.ok && missingUuid.error === 'missing_uuid', missingUuid.error || '');
-  const badPort = exp.serialize({ protocol: 'vless', server: 'x.example.com', port: 99999, uuid: UUID, network: 'tcp' }, 'v2box');
+  const badPort = exp.serialize({ protocol: 'vmess', server: 'x.example.com', port: 99999, uuid: UUID, network: 'tcp' }, 'v2box');
   check('bad port is rejected', !badPort.ok && badPort.error === 'invalid_port');
-  const badHost = exp.serialize({ protocol: 'vless', server: '', port: 443, uuid: UUID, network: 'tcp' }, 'v2box');
+  const badHost = exp.serialize({ protocol: 'vmess', server: '', port: 443, uuid: UUID, network: 'tcp' }, 'v2box');
   check('missing server host is rejected', !badHost.ok && badHost.error === 'invalid_server');
   const badProto = exp.serialize({ protocol: 'hysteria2', server: 'x.example.com', port: 443 }, 'v2box');
   check('unsupported protocol reported instead of wrong output', !badProto.ok && badProto.error === 'unsupported_protocol');
-  const badNet = exp.serialize({ protocol: 'vless', server: 'x.example.com', port: 443, uuid: UUID, network: 'grpc' }, 'shadowrocket');
+  const badNet = exp.serialize({ protocol: 'vmess', server: 'x.example.com', port: 443, uuid: UUID, network: 'grpc' }, 'shadowrocket');
   check('unsupported transport reported', !badNet.ok && badNet.error === 'unsupported_network');
   check('loopback endpoint is refused for external clients',
-    !exp.serialize({ protocol: 'vless', server: '127.0.0.1', port: 443, uuid: UUID, network: 'tcp' }, 'v2box').ok &&
-    exp.serialize({ protocol: 'vless', server: '127.0.0.1', port: 443, uuid: UUID, network: 'tcp' }, 'v2box').error === 'private_endpoint');
+    !exp.serialize({ protocol: 'vmess', server: '127.0.0.1', port: 443, uuid: UUID, network: 'tcp' }, 'v2box').ok &&
+    exp.serialize({ protocol: 'vmess', server: '127.0.0.1', port: 443, uuid: UUID, network: 'tcp' }, 'v2box').error === 'private_endpoint');
   check('LAN endpoint is refused for external clients',
-    !exp.serialize({ protocol: 'vless', server: '192.168.1.10', port: 443, uuid: UUID, network: 'tcp' }, 'shadowrocket').ok);
-  const badApp = exp.serialize(vless, 'unknown-app');
+    !exp.serialize({ protocol: 'vmess', server: '192.168.1.10', port: 443, uuid: UUID, network: 'tcp' }, 'shadowrocket').ok);
+  const badApp = exp.serialize(primary, 'unknown-app');
   check('unknown target app is rejected', !badApp.ok && badApp.error === 'unsupported_app');
 
   // --- API24 research host must never become an exported server ---
@@ -138,29 +139,31 @@ async function main() {
   check('API24 research host is refused as a VPN server', !api24.ok && api24.error === 'research_only_host', api24.error || '');
 
   // --- URI encode / decode and raw-field preservation ---
-  const named = exp.uri.renameShareUri(vless.uri, 'Gaming · iPhone 15');
-  check('display name is percent-encoded', named.ok && named.uri.includes('#Gaming%20%C2%B7%20iPhone%2015'));
-  check('name round-trips through decodeName', exp.uri.decodeName(named.uri.split('#')[1]) === 'Gaming · iPhone 15');
-  const extra = vless.uri.replace('#Gaming', '&alpn=h2%2Chttp%2F1.1#Gaming');
+  const named = exp.uri.renameShareUri(primary.uri, 'Gaming · iPhone 15');
+  check('display name is written into the VMess share link', named.ok && decodeVMess(named.uri).ps === 'Gaming · iPhone 15');
+  check('name round-trips through the JSON share link', decodeVMess(named.uri).ps === 'Gaming · iPhone 15');
+  const withExtra = JSON.parse(JSON.stringify(decodeVMess(primary.uri)));
+  withExtra.alpn = 'h2,http/1.1';
+  const extra = `vmess://${exp.uri.b64(JSON.stringify(withExtra))}`;
   const kept = exp.uri.renameShareUri(extra, 'Gaming');
-  check('unknown source query parameters are preserved verbatim', kept.ok && kept.uri.includes('alpn=h2%2Chttp%2F1.1'));
+  check('unknown source fields are preserved verbatim', kept.ok && decodeVMess(kept.uri).alpn === 'h2,http/1.1');
 
   // --- QR is not faked ---
   for (const app of ['shadowrocket', 'v2box']) {
-    const r = exp.serialize(vless, app);
+    const r = exp.serialize(primary, app);
     check(`[${app}] QR reports unavailable honestly`, r.ok && r.qr.available === false && /không có thư viện/i.test(r.qr.reason));
   }
 
   // --- iOS deep links and share/fallback actions ---
-  const sr = exp.serialize(vless, 'shadowrocket');
-  const vb = exp.serialize(vless, 'v2box');
-  check('Shadowrocket uses the verified shadowrocket://add/ scheme', sr.deep_link.startsWith('shadowrocket://add/vless://'));
+  const sr = exp.serialize(primary, 'shadowrocket');
+  const vb = exp.serialize(primary, 'v2box');
+  check('Shadowrocket uses the verified shadowrocket://add/ scheme', sr.deep_link.startsWith('shadowrocket://add/vmess://'));
   check('V2BOX uses the documented install-config scheme', vb.deep_link.startsWith('v2box://install-config?url='));
-  check('V2BOX percent-encodes the inner share link', vb.deep_link.includes(encodeURIComponent(vless.uri)));
+  check('V2BOX percent-encodes the inner share link', vb.deep_link.includes(encodeURIComponent(primary.uri)));
   check('both apps expose open/copy/file fallbacks',
     sr.open_supported && vb.open_supported && !!sr.file_name && !!sr.file_content && !!vb.file_name && !!vb.file_content);
   check('file content is exactly the share link', sr.file_content === sr.uri + '\n' && vb.file_content === vb.uri + '\n');
-  check('copy source matches exported URI', sr.uri === vb.uri && sr.uri === vless.uri.slice(0, vless.uri.indexOf('#')) + '#Gaming');
+  check('copy source matches exported URI', sr.uri === vb.uri && decodeVMess(sr.uri).ps === 'Gaming');
   const srSub = exp.shadowrocket.subscriptionLink('https://example.com/sub/token', 'Main');
   const vbSub = exp.v2box.subscriptionLink('https://example.com/sub/token', 'Main');
   check('Shadowrocket subscription fallback link is valid',
@@ -170,19 +173,19 @@ async function main() {
   check('subscription links reject non-http URLs', !exp.v2box.subscriptionLink('ftp://x', 'n').ok);
 
   // --- Manual SNI override (opt-in, TLS never enabled by it) ---
-  const sniUrl = exp.serialize(vless, 'v2box', { sni: 'https://vpn.example.com/path?x=1' });
+  const sniUrl = exp.serialize(primary, 'v2box', { sni: 'https://vpn.example.com/path?x=1' });
   check('manual SNI accepts a pasted URL and keeps only its hostname',
-    sniUrl.ok && sniUrl.sni_override === 'vpn.example.com' && new URL(sniUrl.uri).searchParams.get('sni') === 'vpn.example.com',
+    sniUrl.ok && sniUrl.sni_override === 'vpn.example.com' && decodeVMess(sniUrl.uri).sni === 'vpn.example.com',
     sniUrl.error || sniUrl.sni_override);
-  check('manual SNI does not turn TLS on', sniUrl.ok && sniUrl.tls === false && new URL(sniUrl.uri).searchParams.get('security') === 'none');
-  const sniBare = exp.serialize(vless, 'shadowrocket', { sni: 'vpn.example.com' });
+  check('manual SNI does not turn TLS on', sniUrl.ok && sniUrl.tls === false && decodeVMess(sniUrl.uri).tls === '');
+  const sniBare = exp.serialize(primary, 'shadowrocket', { sni: 'vpn.example.com' });
   check('manual SNI accepts a bare hostname', sniBare.ok && sniBare.sni_override === 'vpn.example.com');
   const sniExtra = exp.serialize({ ...source(), uri: extra }, 'v2box', { sni: 'vpn.example.com' });
-  check('manual SNI preserves unknown query parameters verbatim', sniExtra.ok && sniExtra.uri.includes('alpn=h2%2Chttp%2F1.1'));
+  check('manual SNI preserves unknown source fields verbatim', sniExtra.ok && decodeVMess(sniExtra.uri).alpn === 'h2,http/1.1');
   const tlsSni = exp.serialize(ws, 'v2box', { sni: 'new.example.com' });
-  check('manual SNI replaces an existing sni on a TLS config', tlsSni.ok && new URL(tlsSni.uri).searchParams.get('sni') === 'new.example.com');
+  check('manual SNI replaces an existing sni on a TLS config', tlsSni.ok && decodeVMess(tlsSni.uri).sni === 'new.example.com');
   for (const allowed of ['127.0.0.1', 'localhost', 'api24-normal-alisg.tiktokv.com', '10.0.0.5']) {
-    const r = exp.serialize(vless, 'v2box', { sni: allowed });
+    const r = exp.serialize(primary, 'v2box', { sni: allowed });
     check(`SNI host is not restricted: ${allowed}`, r.ok && r.sni_override === allowed, r.error || '');
   }
   const vmessSni = exp.serialize(vmess, 'shadowrocket', { sni: 'vm.example.com' });
@@ -194,7 +197,7 @@ async function main() {
     ['not a host!', 'invalid_sni'],
     ['ftp://bad host/x', 'invalid_sni_url']
   ]) {
-    const r = exp.serialize(vless, 'shadowrocket', { sni: bad });
+    const r = exp.serialize(primary, 'shadowrocket', { sni: bad });
     check(`manual SNI rejects ${bad.slice(0, 24)}`, !r.ok && r.error === expected, r.error || '');
   }
 
@@ -202,7 +205,7 @@ async function main() {
   check('serializers are independent (app-specific deep links)', sr.app === 'shadowrocket' && vb.app === 'v2box' && sr.deep_link !== vb.deep_link);
   check('serializers share the same validated source fields',
     sr.protocol === vb.protocol && sr.server === vb.server && sr.port === vb.port && sr.network === vb.network && sr.tls === vb.tls);
-  const withProfile = { ...vless, profile: { outbounds: [{ packet_encoding: 'xudp', mux: { enabled: true } }] } };
+  const withProfile = { ...primary, profile: { outbounds: [{ packet_encoding: 'xudp', mux: { enabled: true } }] } };
   const sr2 = exp.serialize(withProfile, 'shadowrocket');
   const vb2 = exp.serialize(withProfile, 'v2box');
   check('unsupported profile fields are reported by both serializers',

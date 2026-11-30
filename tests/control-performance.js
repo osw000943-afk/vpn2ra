@@ -60,7 +60,8 @@ async function main() {
     fs.writeFileSync(f, JSON.stringify({
       log: { level: 'error', output: path.join(RUNTIME, `perf-client-${i}.log`) },
       inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18800 + i }],
-      outbounds: [{ type: 'vless', tag: 'p', server: '127.0.0.1', server_port: cfg.app_port, uuid: cdb.getVpnClient(u.id).uuid,
+      outbounds: [{ type: 'vmess', tag: 'p', server: '127.0.0.1', server_port: cfg.app_port, uuid: cdb.getVpnClient(u.id).uuid,
+        security: 'auto', packet_encoding: 'xudp',
         transport: { type: 'ws', path: s.path, headers: cfg.tls_hostname ? { Host: cfg.tls_hostname } : {} },
         ...(cfg.tls_enabled ? { tls: { enabled: true, server_name: cfg.tls_hostname, certificate_path: process.env.TIKTUNNEL_TEST_CA || 'tests/runtime/tls/ca.pem' } } : {}) }],
       route: { rules: [], final: 'p' }

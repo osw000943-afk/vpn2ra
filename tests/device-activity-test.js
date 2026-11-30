@@ -1,6 +1,6 @@
 'use strict';
 
-/* Device Activity E2E: real VLESS/WS session carrying real traffic with a device identifier. */
+/* Device Activity E2E: real VMess/WS session carrying real traffic with a device identifier. */
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -62,10 +62,10 @@ async function main() {
   await api(`/api/friend/devices/${DEVICE}`, { method: 'PATCH', cookie, csrf: login.data.csrf, body: { name: 'Lab device' } });
   rec('unknown device before any VPN session', true, 'no device row is fabricated');
 
-  // Device ID chỉ dùng được trên đường WS nội bộ; public transport hiện là VLESS TCP
+  // Device ID chỉ dùng được trên đường WS nội bộ; public transport hiện là VMess TCP
   // (forwarder Cloudcode chặn Upgrade) nên không mang device id. Test này chạy local.
   const wsPath = `${cdb.getSubscription(friend.id).path}.${DEVICE}`;
-  rec('VLESS path carries device identifier', wsPath.endsWith(`.${DEVICE}`), wsPath);
+  rec('VMess path carries device identifier', wsPath.endsWith(`.${DEVICE}`), wsPath);
 
   const blobOut = fs.openSync(path.join(RUNTIME, 'device-blob.log'), 'a');
   const blob = spawn('python3', [path.join(ROOT, 'tests', 'blob-server.py')], { cwd: ROOT, detached: true, stdio: ['ignore', blobOut, blobOut] });
@@ -76,8 +76,9 @@ async function main() {
   fs.writeFileSync(conf, JSON.stringify({
     log: { level: 'error', output: path.join(RUNTIME, 'device-client.log') },
     inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18999 }],
-    outbounds: [{ type: 'vless', tag: 'p', server: '127.0.0.1', server_port: cfg.app_port,
-      uuid: cdb.getVpnClient(friend.id).uuid, transport: { type: 'ws', path: wsPath } }],
+    outbounds: [{ type: 'vmess', tag: 'p', server: '127.0.0.1', server_port: cfg.app_port,
+      uuid: cdb.getVpnClient(friend.id).uuid, security: 'auto', packet_encoding: 'xudp',
+      transport: { type: 'ws', path: wsPath } }],
     route: { rules: [], final: 'p' }
   }), { mode: 0o600 });
   const out = fs.openSync(path.join(RUNTIME, 'device-client-stdout.log'), 'a');

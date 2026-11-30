@@ -358,6 +358,37 @@ function migrate() {
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
+  if (!applied.has(12)) {
+    db.exec('BEGIN');
+    try {
+      const clientCols = new Set(stmt('PRAGMA table_info(vpn_clients)').all().map((r) => r.name));
+      if (!clientCols.has('protocol')) db.exec("ALTER TABLE vpn_clients ADD COLUMN protocol TEXT NOT NULL DEFAULT 'vmess'");
+      if (!clientCols.has('migrated_at')) db.exec('ALTER TABLE vpn_clients ADD COLUMN migrated_at TEXT');
+      const ts = now();
+      // UUIDs remain valid credentials for VMess (modern alterId=0 AEAD).
+      // Only previously issued share links/profiles must be regenerated.
+      stmt("UPDATE vpn_clients SET protocol='vmess', migrated_at=? WHERE migrated_at IS NULL").run(ts);
+      const rawExp = getSetting('experimental_config', null);
+      if (rawExp) {
+        try {
+          const exp = JSON.parse(rawExp);
+          if (exp.protocol && exp.protocol !== 'vmess') {
+            exp.protocol = 'vmess';
+            setSetting('experimental_config', JSON.stringify(exp));
+          }
+        } catch {}
+      }
+      setSetting('protocol_migration', JSON.stringify({
+        from: 'vless', to: 'vmess', applied_at: ts,
+        uuid_reused: true, alter_id: 0, security: 'auto',
+        profiles_require_reissue: true,
+        note: 'Existing UUID/subscription tokens are kept. Old VLESS share links and client profiles are invalid and must be re-downloaded.'
+      }));
+      audit('migration', 'protocol_migration_vless_to_vmess', 'vpn_clients', 'uuid_reused=true profiles_require_reissue=true');
+      stmt('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)').run(12, ts);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
   try { db.exec('PRAGMA optimize;'); } catch {}
   return applied;
 }
@@ -440,8 +471,8 @@ function createFriend({ username, displayName, passwordHash, quotaBytes, expires
       (username, display_name, password_hash, enabled, exhausted, created_at, expires_at, quota_bytes)
       VALUES (?, ?, ?, 1, 0, ?, ?, ?)`).run(username, displayName, passwordHash, now(), expiresAt || null, quotaBytes || 0);
     const uid = Number(r.lastInsertRowid);
-    stmt('INSERT INTO vpn_clients (user_id, uuid, transport, created_at) VALUES (?, ?, ?, ?)')
-      .run(uid, uuid || crypto.randomUUID(), 'ws', now());
+    stmt("INSERT INTO vpn_clients (user_id, uuid, transport, protocol, created_at, migrated_at) VALUES (?, ?, ?, 'vmess', ?, ?)")
+      .run(uid, uuid || crypto.randomUUID(), 'ws', now(), now());
     const subToken = token || crypto.randomBytes(24).toString('base64url');
     stmt('INSERT INTO subscriptions (user_id, token, path, created_at) VALUES (?, ?, ?, ?)')
       .run(uid, subToken, `/vpn/${subToken}`, now());
@@ -817,7 +848,7 @@ const DEFAULT_EXPERIMENTAL_CONFIG = {
   enabled: false,
   server_address: '',
   server_port: 443,
-  protocol: 'vless',
+  protocol: 'vmess',
   network: 'ws',
   tls_mode: 'tls',
   sni: '',
@@ -839,6 +870,11 @@ function setExperimentalConfig(patch) {
   return next;
 }
 function getExperimentalEnabled() { return getExperimentalConfig().enabled === true; }
+function getProtocolMigration() {
+  const raw = getSetting('protocol_migration', null);
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
 
 function connectionConfigKey(userId) { return `connection_config:${Number(userId)}`; }
 function getConnectionConfig(userId) {
@@ -1013,7 +1049,7 @@ module.exports = {
   openSession, getSession, deleteSession, purgeSessions, getMfa, setMfa,
   addMetric, metrics, activeVpnUsers, listExperimentalClients, auditLogs,
   validDeviceId, normalizeDeviceMeta, upsertDevice, registerDevice, getDevice, touchDevice, addDeviceTraffic, setDeviceName, listDevices, adminDevices,
-  getExperimentalClient, createExperimentalClient, getOrCreateExperimentalUuid, getExperimentalConfig, setExperimentalConfig, getExperimentalEnabled, DEFAULT_EXPERIMENTAL_CONFIG,
+  getExperimentalClient, createExperimentalClient, getOrCreateExperimentalUuid, getExperimentalConfig, setExperimentalConfig, getExperimentalEnabled, getProtocolMigration, DEFAULT_EXPERIMENTAL_CONFIG,
   getConnectionConfig, setConnectionConfig, resetConnectionConfig,
   addSpeedTest, speedTests, adminSpeedTests, purgeSpeedTests, securityEvent, securityEvents,
   notify, notifications, unreadCount, markNotificationsRead, purgeNotifications

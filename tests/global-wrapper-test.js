@@ -30,16 +30,23 @@ function finish() {
   process.exit(fail ? 1 : 0);
 }
 
-const BASE_URI = 'vless://b831381d-6324-4d53-ad4f-8cda48b30811@vpn.example.com:443?encryption=none&flow=none&type=tcp&security=none#Main%20Node';
+const BASE_UUID = 'b831381d-6324-4d53-ad4f-8cda48b30811';
+const BASE_URI = 'vmess://' + Buffer.from(JSON.stringify({
+  v: '2', ps: 'Main Node', add: 'vpn.example.com', port: '443', id: BASE_UUID,
+  aid: '0', scy: 'auto', net: 'tcp', type: 'none', host: '', path: '', tls: '', sni: ''
+})).toString('base64');
 const BASE_PROFILE = {
   inbounds: [{ type: 'tun', tag: 'tun-in', address: ['172.19.0.1/30'] }],
   outbounds: [
-    { type: 'vless', tag: 'gaming-proxy', server: 'vpn.example.com', server_port: 443,
-      uuid: 'b831381d-6324-4d53-ad4f-8cda48b30811', flow: '', packet_encoding: 'xudp' },
+    { type: 'vmess', tag: 'gaming-proxy', server: 'vpn.example.com', server_port: 443,
+      uuid: BASE_UUID, security: 'auto', packet_encoding: 'xudp' },
     { type: 'direct', tag: 'direct' }
   ],
   route: { final: 'gaming-proxy' }
 };
+function decodeVMess(uri) {
+  return JSON.parse(Buffer.from(String(uri || '').slice('vmess://'.length), 'base64').toString('utf8'));
+}
 
 function withConfig(cfg, fn) {
   const previous = cdb.getSetting(wrapper.SETTING_KEY, null);
@@ -101,12 +108,12 @@ function main() {
       eff.wsHost === 'host.example.com' && eff.destinationDomain === 'vpn.example.com' && eff.sni === 'sni.example.com');
 
     const uri = wrapper.applyUri(BASE_URI);
-    const url = new URL(uri);
-    check('URI wrap preserves UUID, host authority and fragment', url.username === 'b831381d-6324-4d53-ad4f-8cda48b30811' &&
-      url.hostname === 'vpn.example.com' && url.port === '443' && decodeURIComponent(url.hash.slice(1)) === 'Main Node');
-    check('URI wrap sets binary WS transport', url.searchParams.get('type') === 'ws' &&
-      url.searchParams.get('path') === '/vpn/wrapped' && url.searchParams.get('host') === 'host.example.com' &&
-      url.searchParams.get('security') === 'none' && !url.searchParams.has('sni'));
+    const obj = decodeVMess(uri);
+    check('URI wrap preserves UUID, host authority and name', obj.id === BASE_UUID &&
+      obj.add === 'vpn.example.com' && obj.port === '443' && obj.ps === 'Main Node');
+    check('URI wrap sets binary WS transport', obj.net === 'ws' &&
+      obj.path === '/vpn/wrapped' && obj.host === 'host.example.com' &&
+      obj.tls === '' && !obj.sni);
 
     const profile = wrapper.applyProfile(BASE_PROFILE);
     const outbound = profile.outbounds[0];

@@ -16,7 +16,7 @@ const control = runtime.control;
 const mode = control.vpn_mode || 'ws';
 const tfoDecision = tfo.resolve(control.tfo_mode);
 
-const users = cdb.activeVpnUsers().map((u) => ({ name: u.username, uuid: u.uuid, flow: '' }));
+const users = cdb.activeVpnUsers().map((u) => ({ name: u.username, uuid: u.uuid, alterId: 0 }));
 
 function withTfo(inbound) {
   if (tfoDecision.server) inbound.tcp_fast_open = true;
@@ -25,8 +25,8 @@ function withTfo(inbound) {
 
 const inbounds = [
   withTfo({
-    type: 'vless',
-    tag: 'vless-ws-in',
+    type: 'vmess',
+    tag: 'vmess-ws-in',
     listen: control.singbox_ws_host,
     listen_port: Number(control.singbox_ws_port),
     users,
@@ -36,10 +36,10 @@ const inbounds = [
     }
   }),
   withTfo({
-    type: 'vless',
-    tag: 'vless-tcp-in',
+    type: 'vmess',
+    tag: 'vmess-tcp-in',
     listen: '127.0.0.1',
-    listen_port: Number(control.vless_tcp_port || 23955),
+    listen_port: Number(control.vmess_tcp_port || 23955),
     users
   })
 ];
@@ -52,15 +52,14 @@ if (expCfg && expCfg.enabled) {
   if (expCfg.uuid_mode === 'shared') {
     // The client URI uses cfg.uuid when set, otherwise each account's own UUID.
     // The inbound must accept exactly those values or shared mode silently fails.
-    expUsers = active.map((u) => ({ name: u.username + '-exp', uuid: expCfg.uuid || u.uuid, flow: '' }));
+    expUsers = active.map((u) => ({ name: u.username + '-exp', uuid: expCfg.uuid || u.uuid, alterId: 0 }));
   } else {
     for (const u of active) cdb.getOrCreateExperimentalUuid(u.id);
-    expUsers = cdb.listExperimentalClients().map((u) => ({ name: u.username + '-exp', uuid: u.uuid, flow: '' }));
+    expUsers = cdb.listExperimentalClients().map((u) => ({ name: u.username + '-exp', uuid: u.uuid, alterId: 0 }));
   }
-  const protocol = expCfg.protocol === 'vmess' ? 'vmess' : 'vless';
   const inbound = withTfo({
-    type: protocol,
-    tag: `${protocol}-experimental-in`,
+    type: 'vmess',
+    tag: 'vmess-experimental-in',
     listen: '127.0.0.1',
     listen_port: 23956,
     users: expUsers

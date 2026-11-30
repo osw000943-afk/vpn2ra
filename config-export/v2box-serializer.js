@@ -17,7 +17,7 @@
     // percent-encoded so its own ? and # do not terminate install-config.
     result.deep_link = `v2box://install-config?url=${encodeURIComponent(prepared.uri)}#${urib.encodeName(name)}`;
     result.open_supported = true;
-    result.notes.push('V2Box (Xray core) nhận trực tiếp các share link vless://, vmess://, trojan:// và ss:// trên iOS.');
+    result.notes.push('V2Box (Xray core) nhận trực tiếp các share link vmess://, trojan:// và ss:// trên iOS.');
     result.notes.push('Không tự động bật TLS; giá trị TLS/SNI lấy nguyên từ cấu hình gốc.');
     if (prepared.unsupported.length) {
       result.notes.push('Không đảm bảo share link giữ: ' + prepared.unsupported.join(', ') + '. Cần cấu hình Xray JSON đầy đủ cho các trường này.');

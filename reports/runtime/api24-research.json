@@ -1,7 +1,7 @@
 {
   "branch": "api24",
-  "measured_at": "2026-11-30T00:53:40.971Z",
-  "duration_ms": 69,
+  "measured_at": "2026-11-30T11:29:42.390Z",
+  "duration_ms": 77,
   "config": {
     "enabled": true,
     "host": "api24-normal-alisg.tiktokv.com",
@@ -30,19 +30,19 @@
     "443": {
       "ok": true,
       "port": 443,
-      "ms": 7.56,
+      "ms": 10.49,
       "error": null
     },
     "port_80": {
       "ok": true,
       "port": 80,
-      "ms": 7.58,
+      "ms": 5.87,
       "error": null
     }
   },
   "tls": {
     "ok": true,
-    "ms": 30.87,
+    "ms": 29.35,
     "protocol": "TLSv1.3",
     "alpn": "h2",
     "authorized": true,
@@ -55,53 +55,53 @@
         "C": "US",
         "O": "DigiCert Inc",
         "OU": "www.digicert.com",
-        "CN": "RapidSSL TLS RSA CA G1"
+        "CN": "GeoTrust TLS RSA CA G1"
       },
       "san": "DNS:*.tiktokv.com, DNS:tiktokv.com",
-      "valid_from": "May 20 00:00:00 2026 GMT",
-      "valid_to": "Dec  4 23:59:59 2026 GMT",
-      "fingerprint256": "B9:7F:CB:88:79:1B:7F:55:4D:E6:1F:50:B0:EE:B6:2C:CA:7C:75:FF:C5:58:59:12:4A:91:B3:2D:C2:21:0D:EE"
+      "valid_from": "Nov 26 00:00:00 2026 GMT",
+      "valid_to": "Jun 12 23:59:59 2027 GMT",
+      "fingerprint256": "3E:BA:C4:33:9B:50:84:06:66:75:7A:EC:0B:65:C4:8F:FA:52:23:0D:D6:92:AB:96:C3:02:B8:7A:BA:2E:60:57"
     }
   },
   "http1": {
     "ok": true,
-    "ms": 37.15,
+    "ms": 57.68,
     "path": "/",
     "http_version": "1.1",
     "status": 404,
     "server": "cloudflare",
-    "cf_ray": "a625e062db2cd976-SIN",
+    "cf_ray": "a62984107a6bf93a-SIN",
     "content_type": "text/html",
     "alt_svc": "h3=\":443\"; ma=86400"
   },
   "http2": {
     "ok": true,
-    "ms": 55.56,
+    "ms": 47.66,
     "path": "/",
     "status": 404,
     "server": "cloudflare",
-    "cf_ray": "a625e062e99b6c05-SIN",
+    "cf_ray": "a62984106e0b5fde-SIN",
     "content_type": "text/html",
     "alt_svc": "h3=\":443\"; ma=86400"
   },
   "websocket": {
     "root": {
       "ok": true,
-      "ms": 27.95,
+      "ms": 34.91,
       "path": "/",
       "status": 404,
       "upgraded": false,
       "server": "cloudflare",
-      "cf_ray": "a625e062da470fb7-SIN"
+      "cf_ray": "a62984107dc7ff8d-SIN"
     },
     "vpn_path": {
       "ok": true,
-      "ms": 38.65,
+      "ms": 40.49,
       "path": "/vpn",
       "status": 404,
       "upgraded": false,
       "server": "cloudflare",
-      "cf_ray": "a625e062d82a3362-SIN"
+      "cf_ray": "a62984106cfa6905-SIN"
     }
   },
   "classification": {

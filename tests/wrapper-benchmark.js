@@ -8,11 +8,15 @@ const wrapper = require('../control/global-wrapper');
 const ROOT = path.resolve(__dirname, '..');
 const ITERATIONS = 2000;
 
-const BASE_URI = 'vless://b831381d-6324-4d53-ad4f-8cda48b30811@vpn.example.com:443?encryption=none&flow=none&type=tcp&security=none#Gaming';
+const BASE_URI = 'vmess://' + Buffer.from(JSON.stringify({
+  v: '2', ps: 'Gaming', add: 'vpn.example.com', port: '443',
+  id: 'b831381d-6324-4d53-ad4f-8cda48b30811', aid: '0', scy: 'auto', net: 'tcp',
+  type: 'none', host: '', path: '', tls: '', sni: ''
+})).toString('base64');
 const GAMING_PROFILE = {
   outbounds: [{
-    type: 'vless', tag: 'gaming-proxy', server: 'vpn.example.com', server_port: 443,
-    uuid: 'b831381d-6324-4d53-ad4f-8cda48b30811', flow: '', packet_encoding: 'xudp'
+    type: 'vmess', tag: 'gaming-proxy', server: 'vpn.example.com', server_port: 443,
+    uuid: 'b831381d-6324-4d53-ad4f-8cda48b30811', security: 'auto', packet_encoding: 'xudp'
   }],
   route: { final: 'gaming-proxy' }
 };
@@ -80,7 +84,7 @@ function main() {
       measured_at: new Date().toISOString(),
       conditions: {
         iterations: ITERATIONS,
-        workload: 'gaming profile wrap + VLESS URI wrap (main/gaming/personal use the same transform)',
+        workload: 'gaming profile wrap + VMess URI wrap (main/gaming/personal use the same transform)',
         note: 'Real measurements on this host. Transform overhead is CPU-only config work; live tunnel latency/throughput is referenced from transport-benchmark.json (loopback, same host). No synthetic numbers.'
       },
       uri_latency_ms: { samples: latency.length, median: median(latency) },

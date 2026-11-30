@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const cdb = require('../control/db');
 const envcfg = require('../config/runtime');
 
@@ -92,17 +92,25 @@ async function main() {
     method: 'POST', body: { username: envcfg.adminUsername || 'admin', password: envcfg.adminPassword }
   });
   if (check('admin login for destination log', adminLogin.status === 200)) {
-    const uuid = cdb.getVpnClient(user.id).uuid.replace(/-/g, '');
-    const header = Buffer.concat([
-      Buffer.from([0]), Buffer.from(uuid, 'hex'), Buffer.from([0, 1]),
-      Buffer.from([1, 1, 1, 1]), Buffer.from([0x01, 0xbb])
-    ]);
-    await new Promise((resolve) => {
-      const s = require('node:net').connect(Number(envcfg.control.app_port), '127.0.0.1');
-      s.once('connect', () => { s.write(header); setTimeout(() => { s.destroy(); resolve(); }, 250); });
-      s.once('error', () => resolve());
-    });
-    await new Promise((r) => setTimeout(r, 300));
+    const uuid = cdb.getVpnClient(user.id).uuid;
+    const clientPath = path.join(cdb.ROOT, 'tests', 'runtime', 'gaming-dest-client.json');
+    fs.writeFileSync(clientPath, JSON.stringify({
+      log: { level: 'error', output: path.join(cdb.ROOT, 'tests', 'runtime', 'gaming-dest-client.log') },
+      inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18777 }],
+      outbounds: [{ type: 'vmess', tag: 'p', server: '127.0.0.1', server_port: Number(envcfg.control.app_port),
+        uuid, security: 'auto', packet_encoding: 'xudp' }],
+      route: { rules: [], final: 'p' }
+    }), { mode: 0o600 });
+    const out = fs.openSync(path.join(cdb.ROOT, 'tests', 'runtime', 'gaming-dest-stdout.log'), 'a');
+    const child = spawn(path.join(cdb.ROOT, 'bin', 'sing-box'), ['run', '-c', clientPath], { cwd: cdb.ROOT, detached: true, stdio: ['ignore', out, out] });
+    for (let i = 0; i < 30; i++) {
+      const r = spawnSync('python3', ['-c', 'import socket;s=socket.create_connection(("127.0.0.1",18777),0.3);s.close()']);
+      if (r.status === 0) break;
+      await new Promise((r2) => setTimeout(r2, 150));
+    }
+    spawnSync('curl', ['-sS', '-k', '-m', '10', '-o', '/dev/null', '--socks5', '127.0.0.1:18777', 'https://1.1.1.1/']);
+    try { process.kill(child.pid, 'SIGTERM'); } catch {}
+    await new Promise((r) => setTimeout(r, 400));
     const log = await api('/api/admin/destination-log?limit=20', { cookie: adminLogin.cookie });
     check('destination log records visited IP:port',
       log.status === 200 && log.data.lines?.some((l) => /dest=1\.1\.1\.1:443/.test(l)));

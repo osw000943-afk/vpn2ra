@@ -66,7 +66,7 @@ async function main() {
       const cfg = {
         log: { level: 'error', output: path.join(RUNTIME, `stability-client-${i}.log`) },
         inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18300 + i }],
-        outbounds: [{ type: 'vless', tag: 'p', server: '127.0.0.1', server_port: cfgEnv.serverPort, uuid: users[i].uuid, flow: '' }],
+        outbounds: [{ type: 'vmess', tag: 'p', server: '127.0.0.1', server_port: cfgEnv.serverPort, uuid: users[i].uuid, security: 'auto', packet_encoding: 'xudp' }],
         route: { rules: [], final: 'p' }
       };
       const f = path.join(RUNTIME, `stability-client-${i}.json`);

@@ -65,7 +65,7 @@
     "detail": ""
   },
   {
-    "name": "config exposes a parseable VLESS URI",
+    "name": "config exposes a parseable VMess URI",
     "status": "PASS",
     "detail": ""
   },
@@ -117,7 +117,7 @@
   {
     "name": "metrics used_bytes includes the injected real DB traffic",
     "status": "PASS",
-    "detail": "379503029 >= 379309637"
+    "detail": "566405863 >= 566212471"
   },
   {
     "name": "metrics overhead is tracked separately",

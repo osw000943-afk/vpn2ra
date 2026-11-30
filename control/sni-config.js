@@ -129,7 +129,7 @@
     const warnings = [];
     const tls = ctx.tls === true;
     const network = String(ctx.network || 'tcp').toLowerCase();
-    const protocol = String(ctx.protocol || 'vless').toLowerCase();
+    const protocol = String(ctx.protocol || 'vmess').toLowerCase();
     for (const key of FIELDS) {
       const r = validateField(key, cfg[key], ctx);
       errors.push(...r.errors);

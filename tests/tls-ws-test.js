@@ -1,6 +1,6 @@
 'use strict';
 
-/* Real TLS + WSS + VLESS end-to-end checks. TEST CERTIFICATES ONLY. */
+/* Real TLS + WSS + VMess end-to-end checks. TEST CERTIFICATES ONLY. */
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -177,7 +177,8 @@ function writeClientConfig(user, sub, socksPort) {
     log: { level: 'info', output: path.join(RUNTIME, 'tls-ws-client.log') },
     inbounds: [{ type: 'socks', tag: 'socks-in', listen: '127.0.0.1', listen_port: socksPort }],
     outbounds: [{
-      type: 'vless', tag: 'proxy', server: '127.0.0.1', server_port: PORT, uuid: user.uuid,
+      type: 'vmess', tag: 'proxy', server: '127.0.0.1', server_port: PORT, uuid: user.uuid,
+      security: 'auto', packet_encoding: 'xudp',
       transport: { type: 'ws', path: sub.path, headers: { Host: SNI } },
       tls: { enabled: true, server_name: SNI, certificate_path: CA_FILE, insecure: false }
     }],
@@ -269,9 +270,9 @@ async function main() {
   startClient(user, sub, 18810);
   check('sing-box WSS client started', await waitPort(18810));
   const dl = curlVia(18810, 'http://127.0.0.1:18082/blob.bin');
-  check('VLESS-over-WSS download 8 MiB', dl.ok && fs.statSync('/tmp/tls-ws-blob.bin').size === 8 * 1024 * 1024, `${dl.out} ${dl.ms}ms`);
+  check('VMess-over-WSS download 8 MiB', dl.ok && fs.statSync('/tmp/tls-ws-blob.bin').size === 8 * 1024 * 1024, `${dl.out} ${dl.ms}ms`);
   const udp = await udpProbe(18810);
-  check('UDP through VLESS-over-WSS', udp.ok, `${udp.bytes} bytes`);
+  check('UDP through VMess-over-WSS', udp.ok, `${udp.bytes} bytes`);
   const after = cdb.listUsers().find((u) => u.id === user.id);
   const delta = (after.used_upload + after.used_download) - (before.used_upload + before.used_download);
   check('traffic accounting recorded WSS transfer', delta >= 8 * 1024 * 1024, `${delta} bytes`);

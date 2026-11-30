@@ -26,7 +26,8 @@ async function main() {
       const f = path.join(RUNTIME, `stab-ws-${i}.json`);
       fs.writeFileSync(f, JSON.stringify({ log: { level: 'error', output: path.join(RUNTIME, `stab-ws-${i}.log`) },
         inbounds: [{ type: 'socks', tag: 's', listen: '127.0.0.1', listen_port: 18900 + i }],
-        outbounds: [{ type: 'vless', tag: 'p', server: '127.0.0.1', server_port: cfg.app_port, uuid: cdb.getVpnClient(u.id).uuid,
+        outbounds: [{ type: 'vmess', tag: 'p', server: '127.0.0.1', server_port: cfg.app_port, uuid: cdb.getVpnClient(u.id).uuid,
+          security: 'auto', packet_encoding: 'xudp',
           transport: { type: 'ws', path: cdb.getSubscription(u.id).path } }],
         route: { rules: [], final: 'p' } }));
       const so = fs.openSync(path.join(RUNTIME, `stab-ws-${i}-out.log`), 'a');

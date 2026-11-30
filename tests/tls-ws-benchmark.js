@@ -138,7 +138,8 @@ async function main() {
   const cfg = {
     log: { level: 'error', output: path.join(RUNTIME, 'tls-ws-benchmark-client.log') },
     inbounds: [{ type: 'socks', tag: 'socks', listen: '127.0.0.1', listen_port: 18830 }],
-    outbounds: [{ type: 'vless', tag: 'proxy', server: '127.0.0.1', server_port: PORT, uuid: user.uuid,
+    outbounds: [{ type: 'vmess', tag: 'proxy', server: '127.0.0.1', server_port: PORT, uuid: user.uuid,
+      security: 'auto', packet_encoding: 'xudp',
       transport: { type: 'ws', path: sub.path, headers: { Host: SNI } },
       tls: { enabled: true, server_name: SNI, certificate_path: CA_FILE } }],
     route: { rules: [], final: 'proxy' }

@@ -4,31 +4,47 @@
     "ok": true
   },
   {
-    "name": "IPv4 VLESS header bytes are exact",
+    "name": "VMess auth block is the expected 16 bytes",
     "ok": true
   },
   {
-    "name": "IPv4 destination parsed from command/port/atype/address",
+    "name": "identifyUser() authenticates a valid VMess auth block",
     "ok": true
   },
   {
-    "name": "domain VLESS header bytes are exact",
+    "name": "identifyUser() accepts a precomputed command key",
     "ok": true
   },
   {
-    "name": "domain destination parsed",
+    "name": "a different UUID cannot authenticate the same auth block",
     "ok": true
   },
   {
-    "name": "UDP commands are billable too",
+    "name": "truncated auth block returns null (wait for more bytes)",
     "ok": true
   },
   {
-    "name": "incomplete VLESS header returns null (wait for more bytes)",
+    "name": "CRC failure rejects a tampered auth block",
     "ok": true
   },
   {
-    "name": "destination helper matches parser",
+    "name": "auth block outside the time window is rejected",
+    "ok": true
+  },
+  {
+    "name": "parseVmessHeader needs sealed length, nonce and header bytes",
+    "ok": true
+  },
+  {
+    "name": "vmessDestination is null until a complete handshake is buffered",
+    "ok": true
+  },
+  {
+    "name": "auth CRC helper matches the standard CRC-32 check value",
+    "ok": true
+  },
+  {
+    "name": "header checksum helper is deterministic",
     "ok": true
   },
   {
@@ -112,7 +128,7 @@
     "ok": true
   },
   {
-    "name": "[account 1] Gaming URI fragment is \"Gaming\", not username",
+    "name": "[account 1] Gaming VMess link name (\"ps\") is \"Gaming\", not username",
     "ok": true
   },
   {
@@ -132,7 +148,7 @@
     "ok": true
   },
   {
-    "name": "[account 2] Gaming URI fragment is \"Gaming\", not username",
+    "name": "[account 2] Gaming VMess link name (\"ps\") is \"Gaming\", not username",
     "ok": true
   },
   {

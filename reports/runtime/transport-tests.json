@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-30T04:57:44.555Z",
+  "generated_at": "2026-11-30T11:30:09.867Z",
   "passed": 55,
   "failed": 0,
   "results": [
@@ -231,7 +231,7 @@
     {
       "name": "engine long-running heartbeat active",
       "status": "PASS",
-      "detail": "ping=3 pong=3 state=websocket_open open=true failures=0 events=[{\"at\":1796014660222,\"type\":\"connect_attempt\",\"detail\":\"ws://127.0.0.1:36883\"}]"
+      "detail": "ping=3 pong=3 state=websocket_open open=true failures=0 events=[{\"at\":1796038205554,\"type\":\"connect_attempt\",\"detail\":\"ws://127.0.0.1:41547\"}]"
     },
     {
       "name": "engine heartbeat does not fake traffic state",
@@ -241,7 +241,7 @@
     {
       "name": "engine memory bounded after traffic",
       "status": "PASS",
-      "detail": "1024 kB"
+      "detail": "1920 kB"
     },
     {
       "name": "engine diagnostics ring bounded",
@@ -251,7 +251,7 @@
     {
       "name": "engine cpu usage measured",
       "status": "PASS",
-      "detail": "24230 us"
+      "detail": "26191 us"
     },
     {
       "name": "engine sustained traffic delivered",

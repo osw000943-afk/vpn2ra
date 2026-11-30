@@ -87,7 +87,7 @@
         }
       };
     }
-    if (scheme !== 'vless' && scheme !== 'trojan') {
+    if (scheme !== 'trojan') {
       return fail('unsupported_protocol', `Scheme "${scheme || '(không rõ)'}" không phải cấu hình server được hỗ trợ.`);
     }
     let parsed;
@@ -100,8 +100,8 @@
         protocol: scheme,
         server: String(parsed.hostname || '').replace(/^\[|\]$/g, ''),
         port: parsed.port,
-        uuid: scheme === 'vless' ? decodeName(parsed.username) : '',
-        password: scheme === 'trojan' ? decodeName(parsed.username) : '',
+        uuid: '',
+        password: decodeName(parsed.username),
         network: getParam(q, 'type') || 'tcp',
         tls: getParam(q, 'security').toLowerCase() === 'tls',
         sni: getParam(q, 'sni'),
@@ -147,10 +147,6 @@
       return `ss://${b64url(`${c.method}:${c.password}`)}@${server}:${port}${name ? '#' + name : ''}`;
     }
     const q = [];
-    if (protocol === 'vless') {
-      q.push(`encryption=${encodeURIComponent(c.encryption || 'none')}`);
-      if (c.flow) q.push(`flow=${encodeURIComponent(c.flow)}`);
-    }
     q.push(`type=${encodeURIComponent(c.network || 'tcp')}`);
     if (c.network === 'ws') {
       q.push(`path=${encodeURIComponent(c.path || '/')}`);
@@ -158,7 +154,7 @@
     }
     if (c.tls) { q.push('security=tls'); if (c.sni) q.push(`sni=${encodeURIComponent(c.sni)}`); }
     else q.push('security=none');
-    const auth = protocol === 'vless' ? encodeURIComponent(c.uuid || '') : encodeURIComponent(c.password || '');
+    const auth = encodeURIComponent(c.password || '');
     return `${protocol}://${auth}@${server}:${port}?${q.join('&')}${name ? '#' + name : ''}`;
   }
 

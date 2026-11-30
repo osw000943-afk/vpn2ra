@@ -9,7 +9,7 @@
 
   // Real compatibility scope. Anything outside this set must be rejected,
   // not silently converted into a config the target app cannot import.
-  const SUPPORTED_PROTOCOLS = new Set(['vless', 'vmess', 'trojan', 'shadowsocks']);
+  const SUPPORTED_PROTOCOLS = new Set(['vmess', 'trojan', 'shadowsocks']);
   const SUPPORTED_NETWORKS = new Set(['tcp', 'ws']);
   const RESEARCH_ONLY_HOSTS = new Set(['api24-normal-alisg.tiktokv.com']);
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -33,7 +33,7 @@
     if (!input || typeof input !== 'object') return fail('invalid_input', 'Thiếu dữ liệu cấu hình server.');
     const protocol = String(input.protocol || '').trim().toLowerCase();
     if (!SUPPORTED_PROTOCOLS.has(protocol)) {
-      return fail('unsupported_protocol', `Giao thức "${protocol || '(trống)'}" không nằm trong danh sách hỗ trợ (VLESS, VMess, Trojan, Shadowsocks).`);
+      return fail('unsupported_protocol', `Giao thức "${protocol || '(trống)'}" không nằm trong danh sách hỗ trợ (VMess, Trojan, Shadowsocks).`);
     }
     const server = String(input.server || '').trim();
     if (!server) return fail('invalid_server', 'Thiếu địa chỉ server.');
@@ -52,7 +52,7 @@
     let uuid = '';
     let password = '';
     let method = '';
-    if (protocol === 'vless' || protocol === 'vmess') {
+    if (protocol === 'vmess') {
       uuid = String(input.uuid || '').trim();
       // An absent UUID must never become an empty credential in the output.
       if (!uuid) return fail('missing_uuid', 'Thiếu UUID của người dùng; không tạo cấu hình giả.');

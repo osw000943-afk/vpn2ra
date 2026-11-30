@@ -3,5 +3,5 @@
 # Values here can be overridden by .env or the real process environment.
 SERVER_HOST=
 SERVER_PORT=23952
-PROTOCOL=vless
+PROTOCOL=vmess
 MAX_USERS=2

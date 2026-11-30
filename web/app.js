@@ -5,6 +5,109 @@ let me = null;
 let importCache = null;
 let importCacheExp = null;
 let panelCleanup = null;
+let panelCharts = [];
+function resetPanelCharts() {
+  panelCharts.forEach(c => { try { c.destroy(); } catch {} });
+  panelCharts = [];
+}
+function trackChart(chart) { if (chart) panelCharts.push(chart); return chart; }
+
+/* Local Lucide glyph set. Interface icons are inline SVG: no CDN, no tinting,
+   one 1.7px stroke family across the whole interface. */
+const ICONS = {
+  dashboard:'<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  activity:'<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  gauge:'<path d="M12 21a9 9 0 1 0-9-9"/><path d="m12 12 4-4"/><path d="M3 12h2M19 12h2M12 3v2"/>',
+  server:'<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+  network:'<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>',
+  users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+  shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/>',
+  lock:'<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.56V21h-4v-.04A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1H3v-4h.04A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.56V3h4v.04A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.02.6.46 1.04 1.06 1H21v4h-.04A1.7 1.7 0 0 0 19.4 15Z"/>',
+  plug:'<path d="M12 22v-5M9 8V2M15 8V2M6 8h12v4a6 6 0 0 1-12 0V8Z"/>',
+  route:'<circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M6 16V8a2 2 0 0 1 2-2h7M15 19h3a2 2 0 0 0 2-2v-6"/>',
+  gamepad:'<path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/>',
+  chart:'<path d="M3 3v18h18"/><path d="m7 15 4-5 3 3 5-7"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  terminal:'<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/>',
+  bell:'<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>',
+  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>',
+  logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
+  refresh:'<path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',
+  upload:'<path d="M12 16V4M7 9l5-5 5 5M4 20h16"/>',
+  download:'<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
+  check:'<path d="m5 12 5 5L20 7"/>',
+  alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+  x:'<path d="M18 6 6 18M6 6l12 12"/>',
+  copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  trash:'<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/>',
+  power:'<path d="M12 2v10M18.4 5.6a9 9 0 1 1-12.8 0"/>',
+  play:'<path d="m7 4 12 8-12 8V4Z"/>',
+  key:'<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8-8 2 2-2 2 2 2-3 3-2-2-2 2"/>',
+  wifi:'<path d="M2 8.8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8.5 15.2a6 6 0 0 1 7 0M12 19h.01"/>',
+  filter:'<path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"/>',
+  cpu:'<rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',
+  eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  flask:'<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3M7.5 15h9"/>',
+  infinity:'<path d="M6.5 8a4 4 0 1 0 0 8c3.5 0 5.5-8 11-8a4 4 0 1 1 0 8c-5.5 0-7.5-8-11-8Z"/>',
+  'panel-left':'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
+  'panel-right':'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+  'eye-off':'<path d="M3 3l18 18M10.6 10.6a3 3 0 0 0 4.2 4.2M9.9 5.2A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.2 6.3A17 17 0 0 0 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4-.7"/>',
+  pulse:'<path d="M2 12h4l2.5-6 4 12 2.5-6h7"/>',
+  layers:'<path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 17l9 5 9-5"/>',
+  hash:'<path d="M5 9h14M5 15h14M11 3 8 21M16 3l-3 18"/>'
+};
+function icon(name, cls = '') {
+  return `<svg viewBox="0 0 24 24" class="${esc(cls)}" aria-hidden="true">${ICONS[name] || ICONS.info}</svg>`;
+}
+
+/* Shared view primitives. One card family, one metric recipe, one status
+   vocabulary across every screen — no per-page layout dialects. */
+function pageHead(eyebrow, title, desc, aside = '') {
+  return `<div class="page-head"><div><span class="page-eyebrow">${esc(eyebrow)}</span><h1>${esc(title)}</h1><p>${esc(desc)}</p></div>${aside}</div>`;
+}
+function metricCard(glyph, label, value, foot = '', tone = '') {
+  return `<div class="metric"${tone ? ` data-tone="${tone}"` : ''}>
+    <span class="metric-label">${icon(glyph)}${esc(label)}</span>
+    <b class="metric-value">${value}</b>
+    ${foot ? `<span class="metric-foot">${esc(foot)}</span>` : ''}</div>`;
+}
+function liveItem(label, value) {
+  return `<div class="live-item"><span>${esc(label)}</span><b>${value}</b></div>`;
+}
+function tableScroll(headers, rows, empty = 'Chưa có dữ liệu') {
+  if (!rows) return emptyState(empty);
+  return `<div class="table-wrap"><table><thead><tr>${headers.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+function banner(state, glyph, title, desc, side = '') {
+  return `<div class="system-banner" data-state="${state}"><span class="banner-glyph">${icon(glyph)}</span>
+    <div><h2>${esc(title)}</h2><p>${esc(desc)}</p></div>${side ? `<div class="banner-side">${side}</div>` : ''}</div>`;
+}
+function note(text, kind = '') {
+  return `<p class="sub${kind ? ' ' + kind : ''}">${esc(text)}</p>`;
+}
+function toneFor(value) {
+  if (value === true || value === 'ok' || value === 'online' || value === 'PASS') return 'ok';
+  if (value === 'warn' || value === 'WARNING' || value === 'unknown') return 'warn';
+  if (value === false || value === 'bad' || value === 'FAIL' || value === 'offline') return 'bad';
+  return '';
+}
+function secret(text, revealed = false) {
+  const s = String(text || '');
+  if (!s) return '—';
+  const mask = s.length <= 12 ? s.slice(0, 4) + '••••' : s.slice(0, 8) + '••••••••' + s.slice(-4);
+  return `<span class="mono" data-secret data-full="${esc(s)}" data-mask="${esc(mask)}">${esc(revealed ? s : mask)}</span>`;
+}
 
 function toast(msg) {
   toastEl.textContent = msg; toastEl.hidden = false;
@@ -139,8 +242,8 @@ function openDeepLink(url) {
 function skeleton(n = 3) {
   return `<div class="skeleton-wrap">${Array.from({ length: n }, () => '<div class="skeleton"></div>').join('')}</div>`;
 }
-function emptyState(msg, sub = '') { return `<div class="empty"><div class="empty-icon">○</div><b>${esc(msg)}</b>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}</div>`; }
-function errorState(msg) { return `<div class="empty error"><div class="empty-icon">!</div><b>Không tải được dữ liệu</b>
+function emptyState(msg, sub = '') { return `<div class="empty"><div class="empty-icon">${icon('info')}</div><b>${esc(msg)}</b>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}</div>`; }
+function errorState(msg) { return `<div class="empty error"><div class="empty-icon">${icon('alert')}</div><b>Không tải được dữ liệu</b>
   <p class="sub">${esc(msg)}</p><button class="ghost small" id="retry-load">Thử lại</button></div>`; }
 function statusPill(status) {
   const map = { active: ['ok', 'Active'], idle: ['warn', 'Idle'], offline: ['', 'Offline'], unknown: ['warn', 'Unknown'] };
@@ -164,38 +267,47 @@ function modal(title, body, confirmText, onConfirm) {
   wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
 }
 const TAB_META = {
-  'Overview': ['◈', 'Tổng quan'], 'Connection': ['⟡', 'Kết nối'], 'Data Usage': ['▤', 'Dung lượng'], 'Routing': ['⇄', 'Định tuyến'],
-  'Network Test': ['⚡', 'Đo tốc độ'], 'Diagnostics': ['◎', 'Chẩn đoán'], 'Devices': ['▣', 'Thiết bị'],
-  'Research': ['◐', 'Nghiên cứu'], 'Shadowrocket': ['⇩', 'Shadowrocket'], 'Experimental': ['✦', 'Thử nghiệm'],
-  'Settings': ['⚙', 'Cài đặt'], 'Users': ['♙', 'Tài khoản'], 'Quota': ['◫', 'Hạn mức'],
-  'Monitoring': ['▥', 'Giám sát'], 'Network': ['⌁', 'Mạng'], 'Security': ['⛨', 'Bảo mật'],
-  'Gaming': ['◇', 'Gaming'], 'Servers': ['▤', 'Servers'], 'Logs': ['≡', 'Logs']
+  'Overview': ['dashboard', 'Tổng quan'], 'Connection': ['plug', 'Kết nối'], 'Data Usage': ['chart', 'Dung lượng'],
+  'Routing': ['route', 'Định tuyến'], 'Network Test': ['activity', 'Đo tốc độ'], 'Diagnostics': ['activity', 'Chẩn đoán'],
+  'Devices': ['server', 'Thiết bị'], 'Research': ['globe', 'Nghiên cứu'], 'Shadowrocket': ['download', 'Shadowrocket'],
+  'Experimental': ['flask', 'Thử nghiệm'], 'Settings': ['settings', 'Cài đặt'], 'Users': ['users', 'Tài khoản'],
+  'Quota': ['chart', 'Hạn mức'], 'Monitoring': ['gauge', 'Giám sát'], 'Network': ['network', 'Mạng'],
+  'Security': ['shield', 'Bảo mật'], 'Gaming': ['gamepad', 'Gaming'], 'Servers': ['server', 'Servers'],
+  'Logs': ['list', 'Logs'], 'Wrapper': ['route', 'Wrapper'],
+  'Network Map': ['network', 'Sơ đồ mạng'], 'Traffic Analytics': ['chart', 'Phân tích traffic'],
+  'Audit': ['shield', 'Kiểm toán']
 };
-function tabLabel(k) { return (TAB_META[k] || ['•', k])[1]; }
+function tabLabel(k) { return (TAB_META[k] || ['info', k])[1]; }
 function shell(title) {
   const theme = localStorage.getItem('tiktunnel_theme') === 'light' ? 'light' : 'dark';
+  const collapsed = localStorage.getItem('tiktunnel_sidebar') === 'collapsed';
   document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
   const initial = String(me?.username || '?').slice(0, 1).toUpperCase();
+  const themeIcon = theme === 'light' ? 'moon' : 'sun';
+  const themeLabel = theme === 'light' ? 'Dark mode' : 'Light mode';
+  const toggleGlyph = collapsed ? 'panel-right' : 'panel-left';
   return `<div class="layout">
     <aside class="sidebar" id="sidebar">
-      <div class="brand"><span class="brand-mark">T</span><span><b>TikTunnl</b><small>CONTROL CENTER</small></span></div>
-      <div class="side-label">Workspace</div>
-      <nav class="side-nav" id="tabs"></nav>
+      <div class="brand"><span class="brand-mark">T</span><span><b>TikTunnl</b><small>Network Infrastructure</small></span></div>
+      <div class="side-label"><span>Navigation</span></div>
+      <nav class="side-nav" id="tabs" aria-label="Điều hướng chính"></nav>
       <div class="side-foot">
-        <div class="user-mini"><span class="avatar">${esc(initial)}</span><span><b>${esc(me?.display_name || me?.username || '')}</b><span>${esc(me?.role || '')}</span></span></div>
-        <button class="ghost small" id="theme-toggle">${theme === 'light' ? '◐ Dark mode' : '☀ Light mode'}</button>
-        <button class="ghost small" id="logout">↪ Đăng xuất</button>
+        <div class="user-mini"><span class="avatar">${esc(initial)}</span><span><b>${esc(me?.display_name || me?.username || '')}</b><span class="sub">${esc(me?.role || '')}</span></span></div>
+        <button class="ghost small" id="theme-toggle" aria-label="${themeLabel}">${icon(themeIcon)}<span>${themeLabel}</span></button>
+        <button class="ghost small" id="logout">${icon('logout')}<span>Đăng xuất</span></button>
       </div>
+      <button class="sidebar-toggle" id="sidebar-toggle" aria-label="${collapsed ? 'Mở rộng menu' : 'Thu gọn menu'}" aria-expanded="${!collapsed}">${icon(toggleGlyph)}</button>
     </aside>
     <div class="main"><header class="topbar">
-      <button class="ghost icon-btn menu-btn" id="menu-toggle" title="Menu">☰</button>
-      <div class="crumb"><small>TikTunnl / ${esc(me?.role || '')}</small><b id="page-title">${esc(title)}</b></div>
+      <button class="ghost icon-btn menu-btn" id="menu-toggle" aria-label="Mở menu" aria-expanded="false">${icon('menu')}</button>
+      <div class="crumb"><small>TikTunnl / ${esc(me?.role || '')} / Control plane</small><b id="page-title">${esc(title)}</b></div>
       <div class="top-actions">
-        <span class="live-chip" id="live-chip">LIVE</span>
-        <button class="ghost small" id="notif-btn" title="Thông báo">🔔 <span class="badge" id="notif-badge" hidden>0</span></button>
-        <button class="ghost icon-btn" id="clear-cache" title="Tải lại không dùng cache">↻</button>
+        <span class="live-chip" id="live-chip" hidden>LIVE</span>
+        <button class="ghost small icon-btn" id="notif-btn" aria-label="Thông báo" aria-expanded="false" aria-controls="notif-panel">${icon('bell')}<span class="badge" id="notif-badge" hidden>0</span></button>
+        <button class="ghost icon-btn" id="clear-cache" aria-label="Tải lại không dùng cache">${icon('refresh')}</button>
       </div>
-      <div class="notif-panel" id="notif-panel" hidden></div>
+      <div class="notif-panel" id="notif-panel" role="dialog" aria-label="Thông báo" hidden></div>
     </header><main id="panel"></main></div></div>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>`;
 }
@@ -231,11 +343,14 @@ function bindShell() {
   const notifPanel = document.getElementById('notif-panel');
   notifBtn.onclick = async () => {
     notifPanel.hidden = !notifPanel.hidden;
+    notifBtn.setAttribute('aria-expanded', String(!notifPanel.hidden));
     if (!notifPanel.hidden) { notifPanel.innerHTML = skeleton(2); await refreshNotifications(); }
   };
   if (notifOutside) document.removeEventListener('click', notifOutside);
   notifOutside = (e) => {
-    if (!notifPanel.hidden && !notifPanel.contains(e.target) && e.target !== notifBtn && !notifBtn.contains(e.target)) notifPanel.hidden = true;
+    if (!notifPanel.hidden && !notifPanel.contains(e.target) && e.target !== notifBtn && !notifBtn.contains(e.target)) {
+      notifPanel.hidden = true; notifBtn.setAttribute('aria-expanded', 'false');
+    }
   };
   document.addEventListener('click', notifOutside);
   refreshNotifications();
@@ -244,13 +359,37 @@ function bindShell() {
   document.getElementById('theme-toggle').onclick = () => {
     const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
     localStorage.setItem('tiktunnel_theme', next); document.documentElement.dataset.theme = next;
-    document.getElementById('theme-toggle').textContent = next === 'light' ? '◐ Dark mode' : '☀ Light mode';
+    const nextIcon = next === 'light' ? 'moon' : 'sun';
+    const btn = document.getElementById('theme-toggle');
+    btn.innerHTML = `${icon(nextIcon)}<span>${next === 'light' ? 'Dark mode' : 'Light mode'}</span>`;
+    btn.setAttribute('aria-label', next === 'light' ? 'Dark mode' : 'Light mode');
   };
   const sidebar = document.getElementById('sidebar');
   const backdrop = document.getElementById('sidebar-backdrop');
-  const closeSidebar = () => { sidebar.classList.remove('open'); backdrop.classList.remove('show'); };
-  document.getElementById('menu-toggle').onclick = () => { sidebar.classList.add('open'); backdrop.classList.add('show'); };
+  const menuBtn = document.getElementById('menu-toggle');
+  const closeSidebar = () => {
+    sidebar.classList.remove('open'); backdrop.classList.remove('show');
+    menuBtn.setAttribute('aria-expanded', 'false');
+  };
+  menuBtn.onclick = () => {
+    sidebar.classList.add('open'); backdrop.classList.add('show');
+    menuBtn.setAttribute('aria-expanded', 'true');
+  };
   backdrop.onclick = closeSidebar;
+  const sideToggle = document.getElementById('sidebar-toggle');
+  if (sideToggle) sideToggle.onclick = () => {
+    const collapsed = document.documentElement.dataset.sidebar !== 'collapsed';
+    document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
+    localStorage.setItem('tiktunnel_sidebar', collapsed ? 'collapsed' : 'expanded');
+    sideToggle.innerHTML = icon(collapsed ? 'panel-right' : 'panel-left');
+    sideToggle.setAttribute('aria-label', collapsed ? 'Mở rộng menu' : 'Thu gọn menu');
+    sideToggle.setAttribute('aria-expanded', String(!collapsed));
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    closeSidebar();
+    if (!notifPanel.hidden) { notifPanel.hidden = true; notifBtn.setAttribute('aria-expanded', 'false'); }
+  });
   document.getElementById('clear-cache').onclick = () => { location.href = location.pathname + '?r=' + Date.now(); };
   document.getElementById('logout').onclick = async () => {
     try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
@@ -261,19 +400,40 @@ function mount(title, builders, initial) {
   root.innerHTML = shell(title);
   bindShell();
   const nav = document.getElementById('tabs');
-  nav.innerHTML = Object.keys(builders).map(k => {
-    const [icon, label] = TAB_META[k] || ['•', k];
-    return `<button data-tab="${k}"><span class="tab-icon">${icon}</span><span>${esc(label)}</span></button>`;
+  const keys = Object.keys(builders);
+  const groups = [
+    ['Core', ['Overview', 'Monitoring', 'Network Map', 'Traffic Analytics', 'Connection']],
+    ['Infrastructure', ['Servers', 'Network', 'Gaming', 'Routing', 'Wrapper', 'Experimental', 'Network Test']],
+    ['Access', ['Users', 'Quota', 'Devices', 'Logs', 'Data Usage', 'Shadowrocket']],
+    ['Assurance', ['Diagnostics', 'Security', 'Audit']],
+    ['System', ['Settings', 'Research']]
+  ];
+  const used = new Set();
+  nav.innerHTML = groups.map(([name, members]) => {
+    const tabKeys = members.filter(k => keys.includes(k) && !used.has(k) && used.add(k));
+    if (!tabKeys.length) return '';
+    return `<div class="side-label"><span>${name}</span></div>` + tabKeys.map(k => {
+      const [glyph, label] = TAB_META[k] || ['info', k];
+      return `<button data-tab="${k}" title="${esc(label)}"><span class="tab-icon">${icon(glyph)}</span><span>${esc(label)}</span></button>`;
+    }).join('');
+  }).join('') + keys.filter(k => !used.has(k)).map(k => {
+    const [glyph, label] = TAB_META[k] || ['info', k];
+    return `<button data-tab="${k}" title="${esc(label)}"><span class="tab-icon">${icon(glyph)}</span><span>${esc(label)}</span></button>`;
   }).join('');
   let showSeq = 0;
   async function show(name) {
     const seq = ++showSeq;
     if (panelCleanup) { panelCleanup(); panelCleanup = null; }
+    resetPanelCharts();
     const chip = document.getElementById('live-chip');
-    if (chip) { chip.classList.remove('off'); chip.textContent = '—'; chip.title = ''; delete chip.dataset.lastUpdate; }
+    if (chip) { chip.hidden = true; chip.classList.remove('off'); chip.textContent = 'LIVE'; chip.title = ''; delete chip.dataset.lastUpdate; }
     const titleEl = document.getElementById('page-title');
     if (titleEl) titleEl.textContent = tabLabel(name);
-    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+    document.querySelectorAll('#tabs button').forEach(b => {
+      const active = b.dataset.tab === name;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
     document.getElementById('sidebar').classList.remove('open');
     document.getElementById('sidebar-backdrop').classList.remove('show');
     const panel = document.getElementById('panel');
@@ -304,11 +464,13 @@ function mount(title, builders, initial) {
 
 async function authScreen() {
   root.innerHTML = `<div class="center"><span class="brand-mark" style="width:52px;height:52px;font-size:24px">T</span>
-    <h1>TikTunnel Control</h1><p class="sub">Đăng nhập để tiếp tục</p>
-    <div class="card" style="width:100%;max-width:380px"><form id="f">
-      <label>Username</label><input id="u" autocomplete="username" required>
-      <label>Password</label><input id="p" type="password" autocomplete="current-password" required>
-      <button style="width:100%;margin-top:16px" type="submit">Sign In</button></form></div></div>`;
+    <h1>TikTunnl Control</h1><p class="sub">Bảng điều khiển hạ tầng VPN</p>
+    <div class="card" style="width:100%;max-width:400px"><div class="panel-head"><h2>Đăng nhập</h2><span class="pill info">Control plane</span></div>
+      <form id="f">
+      <label for="u">Username</label><input id="u" autocomplete="username" required>
+      <label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required>
+      <button style="width:100%;margin-top:16px" type="submit">Đăng nhập</button></form></div>
+      <p class="sub">Truy cập được cấp cho tài khoản admin và tài khoản người dùng.</p></div>`;
   document.getElementById('f').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -324,8 +486,8 @@ async function authScreen() {
 function showMfaScreen(ticket) {
   root.innerHTML = `<div class="center"><span class="brand-mark" style="width:52px;height:52px;font-size:24px">T</span>
     <h1>Xác thực 2 bước</h1><p class="sub">Nhập mã 6 chữ số từ app xác thực.</p>
-    <div class="card" style="width:100%;max-width:380px"><form id="mf">
-      <label>Mã xác thực</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+    <div class="card" style="width:100%;max-width:400px"><form id="mf">
+      <label for="code">Mã xác thực</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
       <button style="width:100%;margin-top:16px" type="submit">Xác nhận</button>
       <button type="button" class="ghost" style="width:100%;margin-top:8px" id="mfa-back">Quay lại</button></form></div></div>`;
   document.getElementById('mf').onsubmit = async (e) => {
@@ -362,13 +524,13 @@ function liveChart(id, labels) {
   const el = document.getElementById(id);
   if (!el || !window.Chart) return null;
   const c = chartColors();
-  return new Chart(el, { type: 'line', data: { labels: [], datasets: (labels || [
+  return trackChart(new Chart(el, { type: 'line', data: { labels: [], datasets: (labels || [
     { label: 'Download', color: c.a }, { label: 'Upload', color: c.b }
   ]).map(x => ({ label: x.label, data: [], borderColor: x.color, backgroundColor: x.color + '22', tension: .32, pointRadius: 0, borderWidth: 2, fill: false })) },
     options: { responsive: true, animation: false, interaction: { intersect: false },
       plugins: { legend: { display: false } },
       scales: { x: { grid: { display: false }, ticks: { color: c.tick, maxTicksLimit: 6 } },
-        y: { beginAtZero: true, grid: { color: c.grid }, ticks: { color: c.tick } } } } });
+        y: { beginAtZero: true, grid: { color: c.grid }, ticks: { color: c.tick } } } } }));
 }
 function pushLiveChart(chart, values, max = 45, label = '') {
   if (!chart) return;
@@ -380,6 +542,7 @@ function pushLiveChart(chart, values, max = 45, label = '') {
 function setLiveChip(ok, text) {
   const chip = document.getElementById('live-chip');
   if (!chip) return;
+  chip.hidden = false;
   chip.classList.toggle('off', !ok);
   chip.textContent = text || (ok ? 'LIVE' : 'OFFLINE');
 }
@@ -391,6 +554,7 @@ function streamOrFallback(url, onUpdate, intervalMs = 2000, fallbackUrl = null) 
     lastUpdateMs = Date.now();
     const chip = document.getElementById('live-chip');
     if (chip) {
+      chip.hidden = false;
       chip.dataset.lastUpdate = ts || new Date(lastUpdateMs).toISOString();
       const shown = fmtClock(chip.dataset.lastUpdate);
       chip.title = shown ? `Cập nhật lúc ${shown}` : '';
@@ -548,10 +712,10 @@ async function connection() {
   if (!model) return { html: errorState('Module cấu hình SNI chưa tải.') };
   const [cfgRes, statusRes] = await Promise.all([
     api('/api/vpn/connection-config'),
-    api('/api/vpn/status').catch(() => ({ data: null }))
+    api('/api/vpn/status').catch(() => ({}))
   ]);
   if (!cfgRes.ok) return { html: errorState('Không tải được cấu hình kết nối.') };
-  const payload = cfgRes.data;
+  const payload = cfgRes;
   const capabilities = payload.capabilities || {};
   let saved = model.normalizeSaved(payload.saved || {});
   let viewMode = 'basic';
@@ -602,9 +766,9 @@ async function connection() {
   function render() {
     const eff = model.resolve(payload.defaults || {}, saved);
     const validation = model.validate(eff, {
-      tls: payload.tls === true, network: payload.network, protocol: payload.protocol || 'vless'
+      tls: payload.tls === true, network: payload.network, protocol: payload.protocol || 'vmess'
     });
-    const st = statusRes.data?.connection_state;
+    const st = statusRes?.connection_state;
     const adv = viewMode === 'advanced';
     const body = document.getElementById('conn-body');
     if (!body) return;
@@ -612,15 +776,15 @@ async function connection() {
       <div class="card"><h2>Connection</h2>${stateBlock(st)}
         <div class="conn-meta">
           <div class="live-item"><span>Trạng thái thực</span><b>${st?.verified ? 'Có byte đi qua' : 'Chưa kiểm chứng'}</b></div>
-          <div class="live-item"><span>Lần cuối có traffic</span><b>${esc(statusRes.data?.last_traffic_at || '—')}</b></div>
-          <div class="live-item"><span>Internet đầu vào</span><b>${statusRes.data?.internet_reachable === null ? '—' : statusRes.data?.internet_reachable ? 'Có' : 'Mất'}</b></div>
+          <div class="live-item"><span>Lần cuối có traffic</span><b>${esc(statusRes?.last_traffic_at || '—')}</b></div>
+          <div class="live-item"><span>Internet đầu vào</span><b>${statusRes?.internet_reachable === null ? '—' : statusRes?.internet_reachable ? 'Có' : 'Mất'}</b></div>
           <div class="live-item"><span>Transport</span><b>${esc(payload.transport || '—')}</b></div>
         </div>
         <p class="sub">Trạng thái chỉ báo Connected khi có byte thật đi qua tunnel. Network Extension bật nhưng không truyền dữ liệu sẽ hiển thị Establishing Tunnel hoặc Reconnecting.</p></div>
       <div class="section-grid">
         <div class="card"><h2>Server</h2><div class="field-list">${fieldRow('destinationDomain', { placeholder: payload.defaults?.destinationDomain || '' })}</div>
           <p class="sub">Destination Domain độc lập với SNI. Thay đổi SNI không ghi đè trường này.</p></div>
-        <div class="card"><h2>Protocol</h2><div class="row"><span class="pill info">${esc(payload.protocol || 'VLESS')}</span>
+        <div class="card"><h2>Protocol</h2><div class="row"><span class="pill info">${esc(payload.protocol || 'VMess')}</span>
           <span class="pill ${payload.tls ? 'ok' : 'neutral'}">TLS ${payload.tls ? 'on' : 'off'}</span>
           <span class="pill info">${esc(payload.network || 'tcp')}</span></div>
           <p class="sub">${payload.tls ? 'SNI và ALPN có hiệu lực.' : 'TLS đang tắt: SNI/ALPN/TLS Verification không được dùng, không tự bật TLS.'}</p></div>
@@ -676,7 +840,7 @@ async function connection() {
     const save = document.getElementById('conn-save');
     if (save) save.onclick = async () => {
       const eff = model.resolve(payload.defaults || {}, saved);
-      const v = model.validate(eff, { tls: payload.tls === true, network: payload.network, protocol: payload.protocol || 'vless' });
+      const v = model.validate(eff, { tls: payload.tls === true, network: payload.network, protocol: payload.protocol || 'vmess' });
       if (!v.ok) { toast(v.errors[0].description); return; }
       const original = save.textContent;
       save.disabled = true; save.textContent = 'Đang lưu…';
@@ -726,22 +890,22 @@ async function connection() {
       timer = setTimeout(async () => {
         try {
           const r = await api('/api/vpn/status');
-          statusRes.data = r.data;
-          attempt = r.data.connection_state?.state === 'connected' || r.data.internet_reachable === true ? 0 : attempt + 1;
+          statusRes = r;
+          attempt = r.connection_state?.state === 'connected' || r.internet_reachable === true ? 0 : attempt + 1;
           render();
           if (attempt > 0) schedule();
         } catch { attempt += 1; schedule(); render(); }
       }, delay);
     }
     const onOffline = () => {
-      statusRes.data = { ...(statusRes.data || {}), internet_reachable: false,
+      statusRes = { ...(statusRes || {}), internet_reachable: false,
         connection_state: { state: 'connection_failed', label: 'Connection Failed', cause: 'internet_unreachable', verified: false } };
       render();
     };
     const onOnline = () => { attempt = 0; schedule(); };
     const onVisible = () => {
       if (document.hidden) return;
-      api('/api/vpn/status').then((r) => { statusRes.data = r.data; render(); }).catch(() => {});
+      api('/api/vpn/status').then((r) => { statusRes = r; render(); }).catch(() => {});
     };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
@@ -766,23 +930,31 @@ async function friendView() {
     const q = Number(u.user.quota_bytes || 0);
     const available = l.data_available !== false;
     const pct = available && q > 0 ? Math.min(100, Number(l.used_bytes || 0) / q * 100) : 0;
-    return { html: `<div class="card hero"><div><span class="sub">Xin chào,</span><h2>${esc(u.user.display_name)}</h2>
-      <p class="sub">${u.user.enabled && !u.user.exhausted ? 'Tài khoản hoạt động' : 'Tài khoản tạm ngưng'}</p></div>
-      ${connectionPill(l.connection_state, l)}</div>
-      <div class="card"><div class="live-head"><h2>Dung lượng</h2><span class="sub" id="ov-quota-label">${q > 0 ? 'Có giới hạn' : 'Không giới hạn'}</span></div>
-      <div class="quota-line"><span>Đã dùng <b id="ov-used">${bytesText(l.used_bytes, available)}</b></span><span class="sub">/ <span id="ov-quota-total">${q > 0 ? gb(q) : '∞'}</span></span></div>
-      <div class="progress"><div class="progress-fill ${pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : ''}" id="ov-fill" style="width:${pct}%"></div></div>
-      <div class="live-grid"><div class="live-item"><span>Còn lại</span><b id="ov-remaining">${!available ? '—' : q > 0 ? gb(l.remaining_bytes) : '∞'}</b></div>
-      <div class="live-item"><span>Tải ↓</span><b id="ov-down">${rateText(l.down_bps, l.rate_available !== false)}</b></div>
-      <div class="live-item"><span>Gửi ↑</span><b id="ov-up">${rateText(l.up_bps, l.rate_available !== false)}</b></div></div></div>
-      <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ trực tiếp</h2><span class="sub" id="ov-updated">Cập nhật —</span>
+    const active = u.user.enabled && !u.user.exhausted;
+    return { html: `${pageHead('Workspace', `Xin chào, ${u.user.display_name}`,
+      `Tài khoản ${u.user.username} · hạn mức và tốc độ được đọc từ máy chủ.`, connectionPill(l.connection_state, l))}
+      ${banner(active ? (l.active ? 'ok' : 'warn') : 'bad', active ? 'pulse' : 'alert',
+        active ? 'Tài khoản hoạt động' : 'Tài khoản tạm ngưng',
+        active ? (l.active ? 'Đang có lưu lượng đi qua tunnel' : 'Chưa có lưu lượng VPN trong kỳ này') : 'Liên hệ quản trị viên để kích hoạt lại',
+        `<span class="pill neutral">${esc(u.user.username)}</span><span class="pill neutral">${esc(u.user.expires_at || 'Không có ngày hết hạn')}</span>`)}
+      <div class="metric-grid">
+        <div class="metric" data-tone="accent"><span class="metric-label">${icon('activity')}Đã dùng</span><b class="metric-value" id="ov-used">${bytesText(l.used_bytes, available)}</b><span class="metric-foot"><span id="ov-quota-label">${q > 0 ? 'Có giới hạn' : 'Không giới hạn'}</span> · <span id="ov-quota-total">${q > 0 ? gb(q) : '∞'}</span></span></div>
+        <div class="metric"><span class="metric-label">${icon('download')}Download</span><b class="metric-value" id="ov-down">${rateText(l.down_bps, l.rate_available !== false)}</b><span class="metric-foot">Tốc độ thực đo</span></div>
+        <div class="metric"><span class="metric-label">${icon('upload')}Upload</span><b class="metric-value" id="ov-up">${rateText(l.up_bps, l.rate_available !== false)}</b><span class="metric-foot">Tốc độ thực đo</span></div>
+        <div class="metric" data-tone="${q > 0 && pct >= 90 ? 'bad' : q > 0 && pct >= 75 ? 'warn' : 'ok'}"><span class="metric-label">${icon('check')}Còn lại</span><b class="metric-value" id="ov-remaining">${!available ? '—' : q > 0 ? gb(l.remaining_bytes) : '∞'}</b><span class="metric-foot">Hạn mức tài khoản</span></div>
+      </div>
+      <div class="card"><div class="panel-head"><div><h2>Hạn mức</h2><p class="sub">Cập nhật trực tiếp từ bộ đếm của máy chủ.</p></div><span class="pill ${pct >= 90 ? 'bad' : pct >= 75 ? 'warn' : 'neutral'}">${q > 0 ? Math.round(pct) + '% đã dùng' : 'Không giới hạn'}</span></div>
+      <div class="quota-line"><span>Đã dùng <b>${bytesText(l.used_bytes, available)}</b></span><span class="sub">${q > 0 ? gb(q) : '∞'}</span></div>
+      <div class="progress"><div class="progress-fill ${pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : ''}" id="ov-fill" style="width:${pct}%"></div></div></div>
+      <div class="card chart-card"><div class="panel-head"><div><h2>Tín hiệu tốc độ trực tiếp</h2><p class="sub" id="ov-updated">Cập nhật —</p></div>
         <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>Download</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>Upload</span></div></div>
-      <canvas id="live-speed-chart" height="130"></canvas>
-      <p class="sub">Cập nhật mỗi giây từ lưu lượng VPN thực trên máy chủ. Không phải tốc độ đo ngẫu nhiên hay tốc độ VPS.</p></div>
-      <div class="grid"><div class="stat"><span>Username</span><b>${esc(u.user.username)}</b></div>
-      <div class="stat"><span>Hết hạn</span><b style="font-size:14px">${esc(u.user.expires_at || '—')}</b></div>
-      <div class="stat"><span>Upload</span><b>${gb(u.user.used_upload)}</b></div>
-      <div class="stat"><span>Download</span><b>${gb(u.user.used_download)}</b></div></div>`,
+        <div class="chart-wrap"><canvas id="live-speed-chart" height="140"></canvas></div>
+        ${note('Cập nhật từ lưu lượng VPN thực trên máy chủ. Không phải tốc độ đo ngẫu nhiên hay tốc độ VPS.')}</div>
+      <div class="card"><h2>Thông tin tài khoản</h2><div class="live-grid">
+        <div class="live-item"><span>Username</span><b style="font-size:14px">${esc(u.user.username)}</b></div>
+        <div class="live-item"><span>Hết hạn</span><b style="font-size:14px">${esc(u.user.expires_at || '—')}</b></div>
+        <div class="live-item"><span>Upload</span><b>${gb(u.user.used_upload)}</b></div>
+        <div class="live-item"><span>Download</span><b>${gb(u.user.used_download)}</b></div></div></div>`,
       after: () => {
         const chart = liveChart('live-speed-chart');
         const apply = (d, fallback, intervalMs, ts) => {
@@ -844,7 +1016,7 @@ async function friendView() {
       ${srcRows ? `<div class="scroll" style="margin-top:10px"><table><thead><tr><th>Nguồn</th><th>Upload</th><th>Download</th><th>Overhead</th></tr></thead><tbody>${srcRows}</tbody></table></div>` : ''}
       <p class="sub">Data qua tunnel và direct được tách theo nguồn ở trên; direct không đi qua VPN không được tính vào quota.</p></div>
       <div class="card"><h2>Lưu lượng theo thời gian</h2>
-      ${pts.length ? '<canvas id="usage-chart" height="120"></canvas>' : emptyState('Chưa có bài test nào', 'Chạy Network Test để có dữ liệu')}</div>
+      ${pts.length ? '<div class="chart-wrap"><canvas id="usage-chart" height="140"></canvas></div>' : emptyState('Chưa có bài test nào', 'Chạy Network Test để có dữ liệu')}</div>
       <div class="card"><h2>Lịch sử đo tốc độ</h2>${pts.length ? `<div class="scroll"><table><thead><tr><th>Thời gian</th><th>Chế độ</th><th>Ping</th><th>Down</th><th>Up</th><th>Dùng</th></tr></thead><tbody>
       ${pts.map(t => `<tr><td class="mono">${esc(t.ts.slice(5, 16))}</td><td>${esc(t.mode)}${t.verified ? '' : ' <span class="pill warn">chưa xác minh</span>'}</td>
       <td>${Number(t.ping_ms).toFixed(0)} ms</td><td>${Number(t.download_mbps).toFixed(1)} Mbps</td><td>${Number(t.upload_mbps).toFixed(1)} Mbps</td><td>${gb(t.bytes_used)}</td></tr>`).join('')}
@@ -852,10 +1024,10 @@ async function friendView() {
       after: () => {
         if (!pts.length || !window.Chart) return;
         const c = chartColors();
-        new Chart(document.getElementById('usage-chart'), { type: 'line', data: { labels: pts.map(p => p.ts.slice(5, 16)), datasets: [
+        trackChart(new Chart(document.getElementById('usage-chart'), { type: 'line', data: { labels: pts.map(p => p.ts.slice(5, 16)), datasets: [
           { label: 'Download Mbps', data: pts.map(p => p.download_mbps), borderColor: c.a, tension: .3 },
           { label: 'Upload Mbps', data: pts.map(p => p.upload_mbps), borderColor: c.b, tension: .3 }
-        ] }, options: { responsive: true, plugins: { legend: { labels: { color: c.tick } } }, scales: { x: { ticks: { color: c.tick } }, y: { ticks: { color: c.tick } } } } });
+        ] }, options: { responsive: true, plugins: { legend: { labels: { color: c.tick } } }, scales: { x: { ticks: { color: c.tick } }, y: { ticks: { color: c.tick } } } } }));
       } };
   }
 
@@ -874,7 +1046,7 @@ async function friendView() {
         <div class="live-item"><span>Upload</span><b id="t-up">—</b></div>
         <div class="live-item"><span>Thời gian / Server</span><b id="t-meta">—</b></div>
       </div>
-      <canvas id="speed-chart" height="110"></canvas>
+      <div class="chart-wrap"><canvas id="speed-chart" height="120"></canvas></div>
       <div class="row"><button id="test-start">START TEST</button><button class="ghost" id="test-stop" disabled>STOP TEST</button><button class="ghost" id="test-again" disabled>TEST AGAIN</button></div>
       <p class="sub" id="test-bytes">Dữ liệu sẽ dùng: ~7.5 MB (6 MB tải + 1.5 MB gửi, gồm chunk khởi động)</p>
     </div>`, after: () => { panelCleanup = () => speed.abort?.abort(); bindSpeedTest(); } };
@@ -902,10 +1074,10 @@ async function friendView() {
     });
     if (window.Chart) {
       const c = chartColors();
-      speed.chart = new Chart(document.getElementById('speed-chart'), { type: 'line', data: { labels: [], datasets: [
+      speed.chart = trackChart(new Chart(document.getElementById('speed-chart'), { type: 'line', data: { labels: [], datasets: [
         { label: 'Download Mbps', data: [], borderColor: c.a, tension: .3, pointRadius: 0 },
         { label: 'Upload Mbps', data: [], borderColor: c.b, tension: .3, pointRadius: 0 }
-      ] }, options: { responsive: true, animation: false, plugins: { legend: { labels: { color: c.tick } } }, scales: { x: { ticks: { color: c.tick } }, y: { ticks: { color: c.tick } } } } });
+      ] }, options: { responsive: true, animation: false, plugins: { legend: { labels: { color: c.tick } } }, scales: { x: { ticks: { color: c.tick } }, y: { ticks: { color: c.tick } } } } }));
     }
     document.getElementById('test-start').onclick = () => modal('Bắt đầu đo tốc độ',
       `<p>Bài test truyền <b>~7.5 MB</b> dữ liệu thật (6 MB tải + 1.5 MB gửi, gồm chunk khởi động) tới endpoint TikTunnel.</p>
@@ -1032,7 +1204,7 @@ async function friendView() {
       <td><button class="small ghost" data-dev="${esc(x.id)}">Đổi tên</button></td></tr>`).join('');
     return { html: `<div class="card"><h2>Active Devices</h2>
       <p class="sub">Thiết bị chỉ được ghi nhận khi có session VPN thật kèm lưu lượng. Đăng nhập web không tạo thiết bị.</p>
-      <p class="sub warn-note">Lưu ý: chế độ public hiện là VLESS TCP (forwarder chặn WebSocket), nên path không mang device id — mục này sẽ trống cho kết nối TCP. Đây là giới hạn của hạ tầng, không phải dữ liệu giả.</p>
+      <p class="sub warn-note">Lưu ý: chế độ public hiện là VMess TCP (forwarder chặn WebSocket), nên path không mang device id — mục này sẽ trống cho kết nối TCP. Đây là giới hạn của hạ tầng, không phải dữ liệu giả.</p>
       ${d.devices.length ? `<div class="scroll"><table><thead><tr><th>Device ID</th><th>Trạng thái</th><th>Last seen</th><th>Up / Down</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : emptyState('Chưa có thiết bị', 'Kết nối VPN bằng cấu hình có device ID để xuất hiện ở đây')}
       <p class="sub">Active: có traffic trong 60s gần nhất · Idle: có session nhưng không có traffic · Offline: đã ngắt · Unknown: thiếu dữ liệu.</p></div>`,
@@ -1046,13 +1218,22 @@ async function friendView() {
   }
 
   async function experimental() {
+    const status = await api('/api/experimental/status').catch(() => ({ ok: false, enabled: false }));
+    if (!status.enabled) {
+      return { html: `<div class="page-head"><div><span class="page-eyebrow">Testing branch</span><h1>Experimental</h1>
+        <p>Nhánh thử nghiệm VMess. Main không bị thay đổi.</p></div><span class="pill warn">Tắt</span></div>
+        <div class="card">${emptyState('Experimental chưa bật', 'Admin có thể bật nhánh này trong tab Experimental của mình.')}</div>` };
+    }
     try { importCacheExp = await api('/api/friend/import/experimental'); } catch (e) { importCacheExp = { ok: false, error: e.message }; }
     const i = importCacheExp || {};
     const ready = i.ok && i.ready;
     const cfg = i.config || {};
-    return { html: `<div class="card"><h2>TikTunnel - Experimental</h2>
+    return { html: `<div class="page-head"><div><span class="page-eyebrow">Testing branch</span><h1>Experimental</h1>
+      <p>Nhánh thử nghiệm SNI/Host/TLS/WS/VMess. Main không bị thay đổi.</p></div>
+      <span class="pill ${ready ? 'ok' : 'warn'}">${ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</span></div>
+      <div class="card"><h2>TikTunnel - Experimental</h2>
       <span class="pill warn">Testing</span>
-      <p class="sub">Nhánh thử nghiệm SNI/Host/TLS/WS/VLESS. Main không bị thay đổi.</p>
+      <p class="sub">Nhánh thử nghiệm SNI/Host/TLS/WS/VMess. Main không bị thay đổi.</p>
       ${i.ok ? `<div class="pill ${ready ? 'ok' : 'warn'}">${ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</div>
       <p class="sub">Server: ${esc(cfg.server_address || '—')}:${esc(cfg.server_port || '—')} · Protocol ${esc(cfg.protocol)} · Network ${esc(cfg.network)} · TLS ${esc(cfg.tls_mode)}</p>
       <p class="sub">SNI: ${esc(cfg.sni || '—')} · Host: ${esc(cfg.host || '—')} · WS path: ${esc(cfg.ws_path || '—')}</p>
@@ -1114,7 +1295,7 @@ async function friendView() {
       <button class="ghost" id="add-node" ${ready ? '' : 'disabled'}>Thêm 1 node</button></div>
       <p class="sub">Sẽ mở Shadowrocket và chờ bạn xác nhận thêm server. Chưa coi là thành công cho tới khi bạn xác nhận trong app.</p>
       <p class="sub warn-note">Bật VPN mà mất hết mạng: đặt <b>Route = Global</b>, <b>DNS = Remote DNS</b>, tắt IPv6, MTU 1380. Nếu vẫn lỗi, bấm <b>Add bằng IP</b> để tránh lỗi phân giải trên iPhone.</p>
-      <div class="row">      <button class="ghost" id="copy-uri">Copy VLESS URI</button>
+      <div class="row">      <button class="ghost" id="copy-uri">Copy VMess URI</button>
       ${i.uri_ip ? `<button class="ghost" id="add-ip">Add bằng IP</button>` : ''}
       <a class="btn ghost" href="${esc(i.fallback.open_url)}" target="_blank" rel="noopener">Mở subscription URL</a>
       <a class="btn ghost" href="${esc(i.fallback.file_url)}">Tải file .txt</a>
@@ -1143,45 +1324,72 @@ async function friendView() {
     try { d = await api(`/api/friend/servers?device=${dev}`); } catch (e) { d = { ok: false, error: e.message }; }
     if (!d.ok) return { html: errorState(d.error || 'Không lấy được danh sách server') };
     const ec = d.endpoint_check;
-    const cards = d.servers.map((s, i) => `<div class="card" style="border-color:${s.kind === 'gaming' ? 'var(--accent2)' : 'var(--line)'}">
-      <div class="live-head"><h2>${esc(s.server_name || s.name)} <span class="pill ${s.kind === 'gaming' ? 'warn' : 'ok'}">${esc(s.kind === 'gaming' ? 'GAMING' : 'MAIN')}</span></h2>
+    const ep = d.vpn_server || {};
+    const cards = d.servers.map((s, i) => {
+      const role = s.server_role === 'gaming' ? 'Gaming Server' : 'Personal Server';
+      const cfg = s.profile?.outbounds?.[0] || {};
+      const stream = cfg.stream_settings || {};
+      return `<div class="card"><div class="live-head"><div><span class="section-label">${esc(role)}</span>
+        <h2>${esc(s.server_name || s.name)}</h2></div>
         <span class="pill ${s.ready ? 'ok' : 'warn'}">${s.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</span></div>
-      <p class="sub">${esc(s.label)} · ${esc((s.meta?.stability || s.meta?.honesty || '').slice(0, 140))}</p>
-      <div class="mono" style="margin-top:8px">${esc(s.uri || '')}</div>
-      <div class="row" style="margin-top:12px">
-        <button data-srv-add="${i}" ${s.ready ? '' : 'disabled'}>Add ${esc(s.server_name || s.name)}</button>
-        <button class="ghost" data-srv-profile="${i}" ${s.profile ? '' : 'disabled'}>Tải profile</button>
-        <button class="ghost" data-srv-copy="${i}" ${s.uri ? '' : 'disabled'}>Copy URI</button>
-        ${s.uri_ip ? `<button class="ghost" data-srv-ip="${i}">Dùng IP (tránh lỗi DNS/iPhone)</button>` : ''}
-      </div></div>`).join('');
-    return { html: `${ec && !ec.ok ? `<div class="diag-item"><div class="diag-head"><span class="pill warn">ENDPOINT</span><b>${esc(ec.endpoint)}</b></div><p>${esc(ec.reason)}</p><p class="sub">${esc(ec.fix || '')}</p></div>` : ''}
-      <div class="card"><h2>Cấu hình Shadowrocket quan trọng</h2>
-        <ol class="steps"><li>Import node → mở node → <b>Route: Global</b> (không dùng Direct mặc định).</li>
-        <li><b>DNS: Remote DNS</b> hoặc bật “Use Remote DNS”; tắt IPv6 nếu iPhone đang thử IPv6 trước.</li>
-        <li>Đặt <b>MTU = 1380</b> trong Settings → General nếu web treo sau khi kết nối.</li>
-        <li>Nếu bật VPN là mất hết mạng, thử nút <b>“Dùng IP”</b> ở trên — vẫn giữ Host header đúng.</li></ol>
-        <p class="sub warn-note">Mình test từ server bằng socks client thành công; lỗi “mất hết mạng” thường nằm ở cài đặt Route/DNS của Shadowrocket trên iPhone, không phải endpoint.</p></div>
+        <div class="subhead"><h2>VMess configuration</h2></div>
+        <div class="live-grid">
+          ${liveItem('Protocol', esc(String(s.protocol || 'VMess').toUpperCase()))}
+          ${liveItem('Transport', esc(String(stream.network || ep.transport || '—').toUpperCase()))}
+          ${liveItem('TLS', stream.tls ? 'on' : 'off')}
+          ${liveItem('Kết nối', s.ready ? 'Cấu hình hợp lệ' : 'Chưa sẵn sàng')}
+        </div>
+        <div class="subhead"><h2>Transport information</h2></div>
+        <div class="live-grid">
+          ${liveItem('Endpoint', esc(ep.host || '—'))}
+          ${liveItem('Port', esc(ep.port || '—'))}
+          ${liveItem('Path', esc(stream.ws_settings?.path || '—'))}
+          ${liveItem('Host header', esc(stream.ws_settings?.headers?.Host || '—'))}
+        </div>
+        <div class="subhead"><h2>Node details</h2></div>
+        ${note((s.meta?.stability || s.meta?.honesty || s.meta?.auto || '').slice(0, 180))}
+        ${note('CPU, RAM và lưu lượng không có số liệu đo riêng theo node; các chỉ số này chỉ có ở cấp máy chủ trong tab Giám sát.')}
+        <div class="row" style="margin-top:12px">
+          <button data-srv-add="${i}" ${s.link ? '' : 'disabled'}>Thêm ${esc(role)}</button>
+          <button class="ghost" data-srv-profile="${i}" ${s.profile ? '' : 'disabled'}>Tải profile</button>
+          <button class="ghost" data-srv-copy="${i}" ${s.uri ? '' : 'disabled'}>Copy VMess URI</button>
+          ${s.link_ip ? `<button class="ghost" data-srv-ip="${i}">Dùng IP</button>` : ''}
+        </div></div>`;
+    }).join('');
+    return { html: `${pageHead('Infrastructure', 'Quản lý máy chủ',
+      'Hai node dùng chung UUID và endpoint; Gaming chỉ đổi cấu hình client. Không tạo server vật lý mới.',
+      `<span class="pill ${ep.private_host ? 'bad' : 'ok'}">${ep.private_host ? 'Endpoint riêng' : 'Endpoint public'}</span>`)}
+      ${ec && !ec.ok ? `<div class="diag-item" data-status="WARNING"><div class="diag-head"><span class="pill warn">Endpoint</span><b>${esc(ec.endpoint)}</b></div><p>${esc(ec.reason)}</p>${note(ec.fix || '', 'sub')}</div>` : ''}
+      ${banner(ep.private_host ? 'bad' : 'ok', 'server', ep.private_host ? 'Endpoint chưa ở dạng public' : 'VPN Core sẵn sàng',
+        `${esc(ep.string || '—')} · ${esc(ep.client?.fallback_reason ? 'WS upgrade không dùng được, client chuyển sang TCP' : 'VMess ' + String(ep.transport || '—').toUpperCase())}`,
+        `<span class="pill ${ep.ws_upgrade?.state === 'ok' ? 'ok' : 'warn'}">WS ${esc(ep.ws_upgrade?.state || 'unknown')}</span>`)}
+      <div class="subhead"><h2>Server list</h2></div>
+      ${cards}
       <div class="card"><div class="live-head"><h2>Khớp cài đặt</h2><span class="sub">iOS · dùng chung cấu hình server ở trên</span></div>
-        <p class="sub">Chọn server rồi chọn ứng dụng để xuất cấu hình thật. Không đổi UUID, host, port, network, TLS, path hay Host header. SNI chỉ đổi khi bạn chủ động nhập bên dưới; không tự bật TLS.</p>
-        <p class="sub">Nguồn: VPN Core <span class="mono">${esc(d.vpn_server?.string || '—')}</span>${d.vpn_server?.private_host ? ' <span class="pill bad">endpoint localhost/LAN — client bên ngoài không dùng được</span>' : ''}${d.vpn_server?.client?.fallback_reason ? ' <span class="pill warn">WS upgrade không dùng được — cấu hình client chuyển sang TCP</span>' : ''}</p>
+        ${note('Chọn server rồi chọn ứng dụng để xuất cấu hình thật. Không đổi UUID, host, port, network, TLS, path hay Host header.')}
+        <p class="sub">Nguồn: VPN Core <span class="mono">${esc(ep.string || '—')}</span>${ep.private_host ? ' <span class="pill bad">endpoint localhost/LAN — client bên ngoài không dùng được</span>' : ''}</p>
         <label class="sub" for="match-server">Server cần xuất</label>
         <select id="match-server" style="margin-top:6px">${d.servers.map((s, i) => `<option value="${i}">${esc(s.server_name || s.name)}</option>`).join('')}</select>
         <details class="adv"><summary>Chỉnh SNI thủ công (nâng cao)</summary>
-          <p class="sub">Dán URL (<span class="mono">https://vpn.example.com</span>) hoặc chỉ hostname. Chỉ phần hostname được dùng làm SNI; scheme, path, port và thông tin xác thực trong URL bị bỏ qua. Không gửi URL này đi đâu và không lưu vào máy.</p>
+          ${note('Dán URL hoặc hostname. Chỉ phần hostname được dùng làm SNI; scheme, path, port và thông tin xác thực bị bỏ qua. Không gửi URL này đi đâu.')}
           <input id="match-sni" type="text" placeholder="https://vpn.example.com" autocomplete="off" spellcheck="false">
-          <p class="sub">Một số ứng dụng bỏ qua SNI nếu cấu hình gốc đang tắt TLS — giá trị TLS không bị thay đổi.</p></details>
+          ${note('Một số ứng dụng bỏ qua SNI nếu cấu hình gốc đang tắt TLS — giá trị TLS không bị thay đổi.')}</details>
         <div class="match-grid">
           <button class="ghost match-app" data-match="shadowrocket" type="button"><span class="app-icon sr">SR</span><span><b>Shadowrocket</b><small>Xuất share link, mở bằng shadowrocket://add/… hoặc copy/file.</small></span></button>
           <button class="ghost match-app" data-match="v2box" type="button"><span class="app-icon v2">V2</span><span><b>V2BOX</b><small>Xuất share link, mở bằng v2box://install-config?url=… hoặc copy/file.</small></span></button>
         </div>
         <div id="match-result" class="hint">Chưa có cấu hình nào được xuất.</div></div>
-      <div class="card" style="border-color:var(--accent)"><div class="live-head"><h2>Auto-Smart Node <span class="pill ok">sing-box</span></h2>
+      <div class="card"><div class="live-head"><h2>Auto-Smart Node <span class="pill ok">sing-box</span></h2>
         <span class="pill ${d.smart?.ready ? 'ok' : 'warn'}">${d.smart?.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</span></div>
-        <p class="sub">${esc(d.smart?.meta?.auto || '')}</p>
-        <p class="sub">${esc(d.smart?.meta?.client_support || '')}</p>
+        ${note(d.smart?.meta?.auto || '')}${note(d.smart?.meta?.client_support || '')}
         ${d.smart?.ready ? `<div class="row" style="margin-top:12px"><button id="smart-dl">Tải Smart profile</button>
           <button class="ghost" id="smart-copy">Copy JSON</button></div>` : ''}</div>
-      ${cards}<p class="sub">${esc(d.note || '')}</p>`,
+      <div class="card"><h2>Cấu hình Shadowrocket quan trọng</h2>
+        <ol class="steps"><li>Import node → mở node → <b>Route: Global</b> (không dùng Direct mặc định).</li>
+        <li><b>DNS: Remote DNS</b> hoặc bật “Use Remote DNS”; tắt IPv6 nếu iPhone đang thử IPv6 trước.</li>
+        <li>Đặt <b>MTU = 1380</b> trong Settings → General nếu web treo sau khi kết nối.</li>
+        <li>Nếu bật VPN là mất hết mạng, thử nút <b>“Dùng IP”</b> — vẫn giữ Host header đúng.</li></ol>
+        ${note(d.note || '')}</div>`,
       after: () => {
         document.querySelectorAll('[data-srv-add]').forEach(b => b.onclick = () => {
           const s = d.servers[Number(b.dataset.srvAdd)];
@@ -1298,7 +1506,7 @@ async function friendView() {
         <div style="flex:1;min-width:90px"><label>Port</label><input id="game-port" type="number" min="1" max="65535" value="443"></div></div>
       <div class="row" style="margin-top:12px"><button id="game-run">Đo TCP ping</button><button class="ghost" id="game-tfo">Copy profile có TFO</button></div>
       <div class="live-grid" id="game-summary"></div>
-      <canvas id="game-ping-chart" height="120"></canvas>
+      <div class="chart-wrap"><canvas id="game-ping-chart" height="140"></canvas></div>
       <p class="sub" id="game-note">Kết quả là TCP connect từ máy chủ tới server game; không phải ICMP từ điện thoại.</p></div>`,
       after: () => {
         chartRef.chart = liveChart('game-ping-chart', [    { label: 'Ping ms', color: chartColors().a }]);
@@ -1340,15 +1548,17 @@ async function friendView() {
 
   async function settings() {
     const mfaStatus = await api('/api/mfa/status').catch(() => ({ enabled: false }));
-    return { html: `<div class="card"><h2>Account Settings</h2>
+    return { html: `<div class="page-head"><div><span class="page-eyebrow">Settings</span><h1>Cài đặt tài khoản</h1>
+      <p>Thay đổi có hiệu lực ngay trên API; cấu hình VMess chỉ thay đổi sau khi client lấy cấu hình mới.</p></div></div>
+      <div class="section-grid">
+      <div class="card"><h2>${icon('key')} Account</h2>
       <form id="pw-form"><label>Đổi mật khẩu đăng nhập (tối thiểu 8 ký tự)</label>
-      <input id="newpw" type="password" minlength="8" required><button style="margin-top:12px" type="submit">Cập nhật</button></form>
-      <p class="sub">Device ID của trình duyệt này: <span class="mono">${esc(dev)}</span></p>
-      <div class="divider"></div>
-      <h2>Xác thực 2 bước <span class="pill ${mfaStatus.enabled ? 'ok' : 'warn'}">${mfaStatus.enabled ? 'ON' : 'OFF'}</span></h2>
-      ${mfaSettingsHtml(mfaStatus.enabled)}
-      <div class="divider"></div>
-      <h2>Xoá tài khoản vĩnh viễn</h2>
+      <input id="newpw" type="password" minlength="8" required><button style="margin-top:12px" type="submit">Cập nhật mật khẩu</button></form></div>
+      <div class="card"><h2>${icon('shield')} Xác thực 2 bước <span class="pill ${mfaStatus.enabled ? 'ok' : 'warn'}">${mfaStatus.enabled ? 'ON' : 'OFF'}</span></h2>
+      ${mfaSettingsHtml(mfaStatus.enabled)}</div></div>
+      <div class="card"><h2>${icon('cpu')} Thiết bị</h2>
+      <p class="sub">Device ID của trình duyệt này:</p><p class="mono">${esc(dev)}</p></div>
+      <div class="card"><h2>${icon('alert')} Danger zone</h2>
       <p class="sub warn-note">Toàn bộ dữ liệu liên quan (subscription, UUID, thiết bị, lịch sử lưu lượng, session) sẽ bị xoá và không thể khôi phục.</p>
       <button class="danger" id="self-delete">Xoá tài khoản của tôi</button></div>`,
       after: () => {
@@ -1421,45 +1631,198 @@ async function friendView() {
       <p class="sub">Số liệu nhà mạng là nguồn chuẩn; chênh lệch có thể do miễn cước, overhead, lệch giờ hoặc cửa sổ tính cước.</p></div>` };
   }
 
+  async function networkMap() {
+    const [servers, status] = await Promise.all([
+      api(`/api/friend/servers?device=${encodeURIComponent(dev)}`),
+      api('/api/vpn/status').catch(() => ({}))
+    ]);
+    const ep = servers.vpn_server || {};
+    const client = ep.client || {};
+    const tls = ep.tls === true;
+    const node = (id, title, subtitle, metric, state, glyph) => `<div class="node" data-state="${state}">
+      <div class="node-head"><span class="node-title">${icon(glyph)}${esc(title)}</span><span class="pill ${state === 'ok' ? 'ok' : state === 'bad' ? 'bad' : 'warn'}">${state === 'ok' ? 'online' : state === 'bad' ? 'offline' : 'unknown'}</span></div>
+      <div class="node-body"><span>${esc(subtitle)}</span><b>${esc(metric)}</b></div></div>`;
+    const healthy = status.server_ready && !ep.private_host;
+    return { html: `${pageHead('Network topology', 'Sơ đồ kết nối',
+      'Chỉ hiển thị trạng thái được máy chủ xác nhận. Không có nút hoặc đường kết nối giả.',
+      `<span class="pill info">${esc(String(ep.transport || '—').toUpperCase())} · VMess</span>`)}
+      ${banner(healthy ? 'ok' : 'warn', 'network', healthy ? 'Đường đi VPN đã được xác nhận' : 'Một số nút chưa xác nhận',
+        `${esc(ep.host || 'chưa cấu hình')}:${esc(ep.port || '—')} · lưu lượng quan sát gần nhất ${esc(status.last_traffic_at || 'chưa có mẫu')}`)}
+      <div class="card"><div class="subhead"><h2>Network topology</h2></div><div class="topology">
+        ${node('device', 'Thiết bị', 'Client VPN trên thiết bị này', status.tunnel_active ? 'tunnel mở' : 'chưa có traffic', status.tunnel_active ? 'ok' : 'warn', 'cpu')}
+        ${node('edge', 'Public endpoint', ep.private_host ? 'Host riêng/LAN' : (ep.host || 'chưa cấu hình'), String(ep.port || '—'), ep.private_host ? 'bad' : ep.host ? 'ok' : 'warn', 'globe')}
+        ${node('core', 'VPN Core', 'sing-box · inbound VMess', status.server_ready ? 'đang chạy' : 'không phản hồi', status.server_ready ? 'ok' : 'bad', 'server')}
+        <div class="node-link">${icon('arrow')} client → endpoint → VMess inbound → direct</div>
+      </div><div class="subhead"><h2>Connection status</h2></div><div class="flow-list">
+        <div class="flow-item"><span><b>Transport</b><small>${esc(String(ep.transport || '—'))}${client?.fallback_reason ? ' · fallback TCP' : ''}</small></span>
+          <span class="flow-dir">${tls ? 'TLS on' : 'TLS off'}</span>
+          <span><b>WebSocket path</b><small>${esc(client?.path || ep.path || '—')}</small></span></div>
+        <div class="flow-item"><span><b>WS upgrade</b><small>Đo từ public endpoint</small></span>
+          <span class="flow-dir">${esc(ep.ws_upgrade?.state || 'unknown')}</span>
+          <span><b>Lưu lượng quan sát</b><small>${esc(status.last_traffic_at || 'chưa có mẫu')}</small></span></div>
+      </div></div>` };
+  }
+
+  async function trafficAnalytics() {
+    const [summary, history] = await Promise.all([
+      api('/api/friend/usage/summary?days=30'),
+      api('/api/friend/usage')
+    ]);
+    const t = summary.totals || { up: 0, down: 0, overhead: 0, total: 0 };
+    const daily = [...(summary.daily || [])].reverse();
+    const peak = daily.reduce((m, x) => Math.max(m, Number(x.up || 0) + Number(x.down || 0)), 0);
+    const max = Math.max(1, peak);
+    const rows = (summary.by_source || []).map(x => `<tr><td class="mono">${esc(x.source)}</td><td>${gb(x.up)}</td><td>${gb(x.down)}</td><td>${gb(x.overhead || 0)}</td></tr>`).join('');
+    return { html: `${pageHead('Traffic analytics', 'Phân tích lưu lượng',
+      'Số liệu từ bộ đếm của máy chủ. Đơn vị GB thập phân (1 GB = 10⁹ byte), cùng cách tính với hạn mức.',
+      `<span class="pill neutral">30 ngày gần nhất</span>`)}
+      <div class="metric-grid">
+        <div class="metric"><span class="metric-label">${icon('download')}Download</span><b class="metric-value">${gb(t.down)}</b><span class="metric-foot">Tổng đã tải về</span></div>
+        <div class="metric"><span class="metric-label">${icon('upload')}Upload</span><b class="metric-value">${gb(t.up)}</b><span class="metric-foot">Tổng đã gửi lên</span></div>
+        <div class="metric"><span class="metric-label">${icon('activity')}Peak / ngày</span><b class="metric-value">${gb(peak)}</b><span class="metric-foot">Ngày cao nhất trong kỳ</span></div>
+        <div class="metric"><span class="metric-label">${icon('server')}Overhead</span><b class="metric-value">${gb(t.overhead)}</b><span class="metric-foot">Header VMess, không tính quota</span></div>
+      </div>
+      <div class="card"><div class="panel-head"><div><h2>Timeline theo ngày</h2><p class="sub">${daily.length} ngày có dữ liệu · đỉnh ${gb(peak)}</p></div>
+        <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>Download</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>Upload</span></div></div>
+        ${daily.length ? `<div class="chart-wrap"><canvas id="friend-daily-chart" height="150"></canvas></div>
+          <div class="timeline">${daily.map(x => `<div class="timeline-item"><time>${esc(x.bucket)}</time>
+          <div class="progress"><div class="progress-fill" style="width:${Math.round((Number(x.up||0)+Number(x.down||0))/max*100)}%"></div></div>
+          <span>${gb(Number(x.up||0)+Number(x.down||0))}</span></div>`).join('')}</div>` : emptyState('Chưa có lưu lượng trong kỳ')}</div>
+      <div class="card"><h2>Lưu lượng theo nguồn</h2><div class="table-wrap"><table><thead><tr><th>Nguồn</th><th>Upload</th><th>Download</th><th>Overhead</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="4">Chưa có bản ghi.</td></tr>'}</tbody></table></div>
+        ${note(`${summary.scope || 'Số liệu đo trên máy chủ'} · ${history.history?.length || 0} bản ghi chi tiết.`)}</div>`,
+      after: () => {
+        if (!daily.length || !window.Chart) return;
+        const c = chartColors();
+        trackChart(new Chart(document.getElementById('friend-daily-chart'), {
+          type: 'bar',
+          data: { labels: daily.map(x => x.bucket), datasets: [
+            { label: 'Download', data: daily.map(x => Number(x.down || 0) / 1e9), backgroundColor: c.a + 'cc', borderRadius: 4 },
+            { label: 'Upload', data: daily.map(x => Number(x.up || 0) / 1e9), backgroundColor: c.b + 'cc', borderRadius: 4 }
+          ] },
+          options: { responsive: true, maintainAspectRatio: false, animation: false,
+            plugins: { legend: { display: false }, tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(2)} GB` } } },
+            scales: { x: { stacked: true, grid: { display: false }, ticks: { color: c.tick, maxTicksLimit: 10 } },
+              y: { stacked: true, beginAtZero: true, grid: { color: c.grid }, ticks: { color: c.tick, callback: v => v + ' GB' } } } }
+        }));
+      } };
+  }
+
   const friendBuilders = { 'Overview': overview, 'Connection': connection, 'Data Usage': dataUsage, 'Routing': routing, 'Servers': servers, 'Gaming': gaming,
     'Network Test': networkTest, 'Diagnostics': diagnosticsTab, 'Devices': devices, 'Research': researchTab,
-    'Shadowrocket': shadowrocket, 'Experimental': experimental, 'Settings': settings };
+    'Shadowrocket': shadowrocket, 'Experimental': experimental, 'Settings': settings,
+    'Network Map': networkMap, 'Traffic Analytics': trafficAnalytics };
   mount('Account', friendBuilders, 'Overview');
 }
 
 async function adminView() {
   async function overview() {
-    const [ov, lat] = await Promise.all([api('/api/admin/overview'), api('/api/monitor/latency')]);
-    return { html: `<div class="grid">
-      <div class="stat"><span>VPN</span><b>${ov.server.sing_box ? 'running' : 'stopped'}</b></div>
-      <div class="stat"><span>CPU</span><b>${ov.server.cpu_pct}%</b></div>
-      <div class="stat"><span>RAM</span><b>${(ov.server.ram_used_kb / 1048576).toFixed(2)} GB</b></div>
-      <div class="stat"><span>Friends</span><b>${ov.accounts.friends}/${ov.accounts.max_friends}</b></div>
-      <div class="stat"><span>Active VPN users</span><b>${ov.vpn_users}</b></div>
-      <div class="stat"><span>Endpoint</span><b style="font-size:13px">${esc(ov.public_endpoint)}</b></div></div>
-      <div class="card"><h2>Latency (server → ${esc(lat.target)})</h2><div class="live-grid">
-      <div class="live-item"><span>Current</span><b>${lat.current} ms</b></div><div class="live-item"><span>Average</span><b>${lat.average} ms</b></div>
-      <div class="live-item"><span>Peak</span><b>${lat.peak} ms</b></div><div class="live-item"><span>Jitter</span><b>${lat.jitter} ms</b></div>
-      <div class="live-item"><span>Packet loss</span><b>${lat.packet_loss_pct}%</b></div><div class="live-item"><span>Mode</span><b>${esc(ov.mode)}</b></div></div>
-      <p class="sub">${esc(lat.note)}</p></div>`, after: null };
+    const [ov, lat, mon, vpn, notif] = await Promise.all([
+      api('/api/admin/overview'), api('/api/monitor/latency'), api('/api/monitor/server'),
+      api('/api/admin/vpn/status').catch(() => ({})), api('/api/notifications?limit=5').catch(() => ({ items: [] }))
+    ]);
+    const services = [
+      { name: 'sing-box', up: !!vpn.vpn_core?.sing_box },
+      { name: 'port-mux', up: !!vpn.vpn_core?.port_mux },
+      { name: 'control API', up: !!mon.ts }
+    ];
+    const online = services.filter(s => s.up).length;
+    const offline = services.length - online;
+    const totals = mon.observed_total_bytes || { up: 0, down: 0 };
+    const alerts = Array.isArray(ov.notifications) ? ov.notifications : [];
+    const state = offline ? 'bad' : (Number(lat.packet_loss_pct || 0) > 0 ? 'warn' : 'ok');
+    const stateLabel = offline ? `${offline} dịch vụ dừng` : 'Tất cả dịch vụ phản hồi';
+    return { html: `${pageHead('Overview', 'Hạ tầng VPN',
+      'Tình trạng dịch vụ, lưu lượng và độ trễ được đo trực tiếp từ VPN Core trên VPS này.',
+      `<span class="pill ${offline ? 'bad' : 'ok'}">${online}/${services.length} dịch vụ hoạt động</span>`)}
+      ${banner(state, state === 'bad' ? 'alert' : 'pulse', stateLabel,
+        `${esc(ov.public_endpoint || '—')} · chế độ ${esc(String(ov.mode || '—').toUpperCase())} · ${esc(services.map(s => s.name).join(' / '))}`,
+        `<span class="pill neutral">API ${esc(mon.api_latency_ms ?? '—')} ms</span><span class="pill neutral">${esc(mon.open_connections ?? 0)} sessions</span>`)}
+      <div class="metric-grid">
+        ${metricCard('server', 'Tổng dịch vụ', services.length, 'sing-box · port-mux · control API', 'accent')}
+        ${metricCard('check', 'Online', online, 'Đang phản hồi', 'ok')}
+        ${metricCard('alert', 'Offline', offline, offline ? 'Cần kiểm tra dịch vụ' : 'Không có dịch vụ dừng', offline ? 'bad' : '')}
+        ${metricCard('users', 'Người dùng', esc(ov.accounts?.friends ?? 0), `Tối đa ${ov.accounts?.max_friends ?? '—'} · ${ov.vpn_users ?? 0} VPN active`)}
+        ${metricCard('cpu', 'CPU', esc(ov.server?.cpu_pct ?? '—') + '%', 'Máy chủ')}
+        ${metricCard('activity', 'RAM', ((Number(ov.server?.ram_used_kb || 0) / 1048576).toFixed(2)) + ' GB', 'Bộ nhớ đã dùng')}
+      </div>
+      <div class="card chart-card"><div class="panel-head"><div><h2>Lưu lượng trực tiếp</h2>
+        <p class="sub">Tổng byte thực đo trên VPN interface, lấy theo chu kỳ streams.</p></div>
+        <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>Download</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>Upload</span></div></div>
+        <div class="live-grid six">
+          <div class="live-item"><span>Total download</span><b id="admin-down-total">${gb(totals.down)}</b></div>
+          <div class="live-item"><span>Total upload</span><b id="admin-up-total">${gb(totals.up)}</b></div>
+          ${liveItem('Open sessions', esc(mon.open_connections ?? 0))}${liveItem('WS active', esc(mon.ws?.active_connections ?? 0))}
+          ${liveItem('Mode', esc(String(ov.mode || '—').toUpperCase()))}${liveItem('Endpoint', esc(ov.public_endpoint || '—'))}
+        </div>
+        <div class="chart-wrap"><canvas id="admin-speed-chart" height="140"></canvas></div>
+        <p class="sub">Tốc độ suy từ phần tăng của tổng byte giữa hai mẫu; đóng kết nối không làm số liệu tụt lại.</p></div>
+      <div class="section-grid">
+        <div class="card"><h2>Sức khỏe mạng</h2>
+          <div class="live-grid">${liveItem('Current', `${esc(lat.current)} ms`)}${liveItem('Average', `${esc(lat.average)} ms`)}
+            ${liveItem('Peak', `${esc(lat.peak)} ms`)}${liveItem('Jitter', `${esc(lat.jitter)} ms`)}
+            ${liveItem('Packet loss', `${esc(lat.packet_loss_pct)}%`)}${liveItem('Target', esc(lat.target))}</div>
+          ${note(lat.note || '')}</div>
+        <div class="card"><h2>Hoạt động gần đây</h2>
+          ${(notif.items || []).length ? `<div class="timeline">${notif.items.slice(0, 5).map(x => `<div class="timeline-item"><time>${esc(String(x.ts || '').slice(5, 16))}</time>
+            <span>${esc(x.title)}</span><span class="sub">${esc(x.type)}</span></div>`).join('')}</div>` : emptyState('Chưa có hoạt động gần đây')}
+          ${alerts.length ? `<div class="subhead"><h2>Cảnh báo hệ thống</h2></div>
+            <div class="diag-list">${alerts.slice(0, 3).map(a => `<div class="diag-item" data-status="WARNING"><p>${esc(a)}</p></div>`).join('')}</div>` : ''}
+        </div>
+      </div>`, after: () => {
+        const c = chartColors();
+        const chart = liveChart('admin-speed-chart', [
+          { label: 'Download', color: c.a }, { label: 'Upload', color: c.b }
+        ]);
+        let lastDown = Number(totals.down || 0);
+        let lastUp = Number(totals.up || 0);
+        const apply = (d, fallback, intervalMs, ts) => {
+          const s = fallback ? d : d.server;
+          if (!s) return;
+          const totalsNow = s.observed_total_bytes || {};
+          const secs = Math.max(0.1, Number(intervalMs || 2000) / 1000);
+          const down = Math.max(0, (Number(totalsNow.down || 0) - lastDown) * 8 / secs / 1e6);
+          const up = Math.max(0, (Number(totalsNow.up || 0) - lastUp) * 8 / secs / 1e6);
+          lastDown = Number(totalsNow.down || 0); lastUp = Number(totalsNow.up || 0);
+          const fill = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+          fill('admin-down-total', gb(totalsNow.down));
+          fill('admin-up-total', gb(totalsNow.up));
+          pushLiveChart(chart, [down, up], 45, ts ? fmtClock(ts) : '');
+        };
+        panelCleanup = streamOrFallback('/api/admin/stream', apply, 2000, '/api/monitor/server');
+      } };
   }
   async function users() {
     const us = await api('/api/admin/users');
     const rows = us.users.map(u => `<tr><td><b>${esc(u.display_name)}</b><br><span class="mono">${esc(u.username)}</span></td>
       <td>${u.enabled ? '<span class="pill ok">enabled</span>' : '<span class="pill bad">disabled</span>'}${u.exhausted ? '<span class="pill warn">exhausted</span>' : ''}</td>
       <td>${Number(u.quota_bytes) > 0 ? gb(u.quota_bytes) : '∞'}<br><span class="sub">dùng ${gb(u.used_upload + u.used_download)}</span></td>
-      <td class="mono">${u.uuid ? esc(u.uuid) : '—'}</td><td><div class="actions">
-      <button class="small ghost" data-copy="uri" data-id="${u.id}">Copy VLESS</button>
+      <td>${secret(u.uuid)}</td><td><div class="actions">
+      <button class="small ghost" data-copy="uri" data-id="${u.id}">Copy VMess</button>
       <button class="small ghost" data-copy="sub" data-id="${u.id}">Copy Sub</button>
       <button class="small ghost" data-export="${u.id}">Export</button>
       <button class="small ghost" data-act="disable" data-id="${u.id}">Disable</button>
       <button class="small ghost" data-act="enable" data-id="${u.id}">Enable</button>
       <button class="small ghost" data-revoke="${u.id}">Revoke</button>
       <button class="small danger" data-del="${u.id}">Xoá vĩnh viễn</button></div></td></tr>`).join('');
-    return { html: `<div class="card"><div class="live-head"><h2>Quản lý tài khoản</h2><button class="softer small" id="all-unlimited">Đặt tất cả ∞</button></div>
-      <p class="sub">Mặc định tài khoản mới là <b>không giới hạn</b> (0 GB). Bạn có thể đặt hạn mức riêng bên dưới.</p>
-      <div class="scroll"><table><thead><tr><th>User</th><th>Status</th><th>Quota</th><th>UUID</th><th>Actions</th></tr></thead><tbody>
-      ${rows || '<tr><td colspan="5">Chưa có tài khoản.</td></tr>'}</tbody></table></div></div>
+    const enabled = us.users.filter(u => u.enabled && !u.exhausted).length;
+    return { html: `${pageHead('Access control', 'Quản lý tài khoản',
+      'Mặc định tài khoản mới là không giới hạn (0 GB). UUID là credential VMess và được ẩn cho đến khi bạn chủ động hiện.',
+      `<button class="softer small" id="all-unlimited">${icon('infinity')}Đặt tất cả ∞</button>`)}
+      <div class="metric-grid">
+        ${metricCard('users', 'Tổng tài khoản', us.users.length, 'Đã đăng ký trên hệ thống', 'accent')}
+        ${metricCard('check', 'Đang hoạt động', enabled, 'Không bị khoá và chưa hết hạn', 'ok')}
+        ${metricCard('lock', 'Bị khoá', us.users.length - enabled, 'Disabled hoặc exhausted', us.users.length - enabled ? 'warn' : '')}
+        ${metricCard('key', 'Có UUID VMess', us.users.filter(u => u.uuid).length, 'Credential đã được tạo')}
+      </div>
+      <div class="card"><div class="panel-head"><div><h2>User list</h2><p class="sub">Bấm vào UUID đã che để hiện giá trị đầy đủ.</p></div>
+        <div class="toolbar" style="margin:0"><label class="search" for="user-search">${icon('search')}<input id="user-search" type="search" placeholder="Tìm tên 또는 username" autocomplete="off" aria-label="Tìm tài khoản"></label>
+        <span class="sub" id="user-count">${us.users.length} tài khoản</span></div></div>
+      <div class="table-wrap"><table><thead><tr><th>User</th><th>Status</th><th>Quota</th><th>UUID</th><th>Actions</th></tr></thead><tbody id="user-rows">
+      ${rows || '<tr><td colspan="5">Chưa có tài khoản.</td></tr>'}</tbody></table></div>
+      <div class="pager"><span id="user-page-info">1–${us.users.length} / ${us.users.length}</span>
+        <div class="row"><button class="ghost small" id="user-prev" aria-label="Trang trước">Trước</button>
+        <button class="ghost small" id="user-next" aria-label="Trang sau">Sau</button></div></div></div>
       <div class="card"><h2>Tạo tài khoản</h2><form id="create"><div class="row">
       <div style="flex:1;min-width:130px"><label>Username</label><input id="nu" required></div>
       <div style="flex:1;min-width:130px"><label>Display name</label><input id="nd" required></div>
@@ -1468,9 +1831,47 @@ async function adminView() {
       <label>Password (≥8)</label><input id="np" type="password" minlength="8" required>
       <button style="margin-top:12px" type="submit">Create account</button></form></div>`,
       after: () => {
+        document.querySelectorAll('[data-secret]').forEach(el => {
+          el.title = 'Bấm để hiện/ẩn UUID';
+          el.style.cursor = 'pointer';
+          el.onclick = () => { el.textContent = el.textContent === el.dataset.full ? el.dataset.mask : el.dataset.full; };
+        });
+        const pageSize = 20;
+        let page = 1;
+        const allRows = [...document.querySelectorAll('#user-rows tr')];
+        const applyFilters = () => {
+          const q = (document.getElementById('user-search')?.value || '').trim().toLowerCase();
+          const hits = allRows.filter(tr => !q || tr.textContent.toLowerCase().includes(q));
+          const pages = Math.max(1, Math.ceil(hits.length / pageSize));
+          page = Math.min(page, pages);
+          const from = (page - 1) * pageSize;
+          allRows.forEach(tr => { tr.hidden = true; });
+          hits.slice(from, from + pageSize).forEach(tr => { tr.hidden = false; });
+          const count = document.getElementById('user-count');
+          if (count) count.textContent = `${hits.length} / ${us.users.length} tài khoản`;
+          const info = document.getElementById('user-page-info');
+          if (info) info.textContent = hits.length ? `${from + 1}–${Math.min(from + pageSize, hits.length)} / ${hits.length}` : '0 / 0';
+          const prev = document.getElementById('user-prev');
+          const next = document.getElementById('user-next');
+          if (prev) prev.disabled = page <= 1;
+          if (next) next.disabled = page >= pages;
+        };
+        applyFilters();
+        const prev = document.getElementById('user-prev');
+        const next = document.getElementById('user-next');
+        if (prev) prev.onclick = () => { page--; applyFilters(); };
+        if (next) next.onclick = () => { page++; applyFilters(); };
+        const search = document.getElementById('user-search');
+        if (search) {
+          let searchTimer = null;
+          search.oninput = () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => { page = 1; applyFilters(); }, 180);
+          };
+        }
         document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => {
           const u = us.users.find(x => x.id === Number(b.dataset.id));
-          copy(b.dataset.copy === 'sub' ? `${location.origin}/api/sub/${u.subscription_token}` : (u.vless_uri || ''));
+          copy(b.dataset.copy === 'sub' ? `${location.origin}/api/sub/${u.subscription_token}` : (u.vmess_uri || ''));
         });
         document.querySelectorAll('[data-export]').forEach(b => b.onclick = () => { location.href = `/api/admin/users/${b.dataset.export}/export`; });
         document.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
@@ -1525,11 +1926,13 @@ async function adminView() {
   async function logs() {
     let d;
     try { d = await api('/api/admin/destination-log?limit=100'); } catch (e) { d = { ok: false, lines: [], error: e.message }; }
-    const rows = (d.lines || []).slice().reverse().map(l => `<tr><td class="mono">${esc(l)}</td></tr>`).join('');
-    return { html: `<div class="card"><div class="live-head"><h2>Terminal Log — đích kết nối</h2><span class="pill ${d.enabled ? 'ok' : 'warn'}">${d.enabled ? 'ON' : 'OFF'}</span></div>
-      <p class="sub">${esc(d.note || '')}</p>
-      ${rows ? `<div class="scroll"><table><thead><tr><th>Dòng log</th></tr></thead><tbody>${rows}</tbody></table></div>`
-        : emptyState('Chưa có kết nối VLESS nào được ghi nhận')}</div>`, after: null };
+    const lines = (d.lines || []).slice().reverse();
+    return { html: `<div class="page-head"><div><span class="page-eyebrow">Connection log</span><h1>Destination log</h1>
+      <p>${esc(d.note || 'Đích kết nối được ghi từ port-mux.')}</p></div>
+      <span class="pill ${d.enabled ? 'ok' : 'warn'}">${d.enabled ? 'logging on' : 'logging off'}</span></div>
+      <div class="card"><div class="panel-head"><h2>Dòng log gần nhất</h2><span class="sub">${lines.length} bản ghi</span></div>
+      ${lines.length ? `<div class="timeline">${lines.map(l => `<div class="log-line">${esc(l)}</div>`).join('')}</div>`
+        : emptyState('Chưa có kết nối VMess nào được ghi nhận')}</div>`, after: null };
   }
   async function monitoring() {
     const [m, vpn] = await Promise.all([api('/api/monitor/server'), api('/api/admin/vpn/status')]);
@@ -1554,7 +1957,7 @@ async function adminView() {
         <pre id="vpn-action-result" class="mono" style="white-space:pre-wrap;margin-top:10px">Chưa có thao tác.</pre></div>
       <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ máy chủ</h2><span class="sub" id="mon-updated">Cập nhật —</span>
         <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>Download</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>Upload</span></div></div>
-      <canvas id="monitor-speed-chart" height="130"></canvas>
+      <div class="chart-wrap"><canvas id="monitor-speed-chart" height="140"></canvas></div>
       <p class="sub">Tốc độ tính từ tổng byte thực đo trên máy chủ (traffic_usage) theo thời gian cập nhật, không phải số giả lập. Dùng tổng tích luỹ nên đóng kết nối không làm số liệu tụt lại.</p></div>`,
       after: () => {
         document.querySelectorAll('[data-vpn-action]').forEach(b => b.onclick = async () => {
@@ -1599,8 +2002,9 @@ async function adminView() {
             toast(e.message);
           } finally { b.disabled = false; b.textContent = original; }
         });
+        const mc = chartColors();
         const chart = liveChart('monitor-speed-chart', [
-          { label: 'Download', color: '#4f8cff' }, { label: 'Upload', color: '#35d399' }
+          { label: 'Download', color: mc.a }, { label: 'Upload', color: mc.b }
         ]);
         let lastDown = Number(m.observed_total_bytes?.down || 0);
         let lastUp = Number(m.observed_total_bytes?.up || 0);
@@ -1639,10 +2043,24 @@ async function adminView() {
   }
   async function security() {
     const s = await api('/api/admin/security');
-    return { html: `<div class="card"><h2>Security Events</h2><p class="sub">${esc(s.policy.password)} · ${esc(s.policy.session)} · CSRF ${s.policy.csrf ? 'on' : 'off'} · ${esc(s.policy.login_lockout)}</p>
-      ${s.events.length ? `<div class="scroll"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>IP</th></tr></thead><tbody>
-      ${s.events.map(e => `<tr><td class="mono">${esc(e.ts.slice(5, 19))}</td><td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td><td class="mono">${esc(e.ip)}</td></tr>`).join('')}</tbody></table></div>`
-      : emptyState('Chưa có sự kiện bảo mật')}</div>` };
+    const events = s.events || [];
+    const failed = events.filter(e => /fail|denied|lock|invalid|reject/i.test(String(e.action))).length;
+    return { html: `${pageHead('Security', 'Sự kiện bảo mật',
+      'Sự kiện được ghi từ API. Thất bại xác thực chỉ là dữ liệu; không tự kết luận là tấn công khi chưa có bằng chứng.',
+      `<span class="pill ${failed ? 'warn' : 'ok'}">${failed} thất bại</span>`)}
+      ${banner(failed ? 'warn' : 'ok', 'shield', failed ? `${failed} sự kiện thất bại được ghi nhận` : 'Không có sự kiện thất bại',
+        `Tổng ${events.length} sự kiện gần nhất từ API · CSRF ${s.policy.csrf ? 'bật' : 'tắt'}`)}
+      <div class="metric-grid">
+        ${metricCard('lock', 'Password policy', esc(s.policy.password), 'Chính sách mật khẩu')}
+        ${metricCard('clock', 'Session', esc(s.policy.session), 'Thời hạn phiên')}
+        ${metricCard('shield', 'CSRF', s.policy.csrf ? 'on' : 'off', 'Bảo vệ write', s.policy.csrf ? 'ok' : 'warn')}
+        ${metricCard('alert', 'Login lockout', esc(s.policy.login_lockout), 'Khóa sau nhiều lần sai', failed ? 'warn' : '')}
+      </div>
+      <div class="card"><div class="panel-head"><div><h2>Lịch sử sự kiện</h2><p class="sub">${events.length} bản ghi gần nhất</p></div>
+        <span class="pill neutral">Audit trail</span></div>
+      ${tableScroll(['Time', 'Actor', 'Action', 'Target', 'IP'],
+        events.length ? events.map(e => `<tr><td class="mono">${esc(e.ts.slice(5, 19))}</td><td>${esc(e.actor)}</td><td>${esc(e.action)}</td><td>${esc(e.target)}</td><td class="mono">${esc(e.ip)}</td></tr>`).join('') : null,
+        'Chưa có sự kiện bảo mật')}</div>` };
   }
   async function experimentalAdmin() {
     let d;
@@ -1654,7 +2072,7 @@ async function adminView() {
         <label><input type="checkbox" id="exp-enabled" ${c.enabled ? 'checked' : ''}> Bật Experimental</label>
         <div class="row"><div style="flex:1"><label>Server Address</label><input id="exp-addr" value="${esc(c.server_address || '')}"></div>
         <div style="flex:1"><label>Server Port</label><input id="exp-port" type="number" value="${esc(c.server_port || 443)}"></div></div>
-        <div class="row"><div style="flex:1"><label>Protocol</label><select id="exp-proto"><option value="vless" ${c.protocol==='vless'?'selected':''}>VLESS</option><option value="vmess" ${c.protocol==='vmess'?'selected':''}>VMess</option></select></div>
+        <div class="row"><div style="flex:1"><label>Protocol</label><div class="pill info" style="margin-top:4px">VMess</div></div>
         <div style="flex:1"><label>Network</label><select id="exp-net"><option value="ws" ${c.network==='ws'?'selected':''}>WebSocket</option><option value="tcp" ${c.network==='tcp'?'selected':''}>TCP</option></select></div>
         <div style="flex:1"><label>TLS Mode</label><select id="exp-tls"><option value="tls" ${c.tls_mode==='tls'?'selected':''}>TLS</option><option value="none" ${c.tls_mode==='none'?'selected':''}>None</option></select></div></div>
         <div class="row"><div style="flex:1"><label>SNI</label><input id="exp-sni" value="${esc(c.sni || '')}"></div>
@@ -1674,7 +2092,7 @@ async function adminView() {
               enabled: document.getElementById('exp-enabled').checked,
               server_address: document.getElementById('exp-addr').value.trim(),
               server_port: Number(document.getElementById('exp-port').value),
-              protocol: document.getElementById('exp-proto').value,
+              protocol: 'vmess',
               network: document.getElementById('exp-net').value,
               tls_mode: document.getElementById('exp-tls').value,
               sni: document.getElementById('exp-sni').value.trim(),
@@ -1745,13 +2163,51 @@ async function adminView() {
   }
 
   async function settings() {
-    const mfaStatus = await api('/api/mfa/status').catch(() => ({ enabled: false }));
-    return { html: `<div class="card"><h2>Settings</h2><form id="adminpw"><label>Đổi mật khẩu admin</label>
-      <input id="apw" type="password" minlength="8" required><button style="margin-top:12px" type="submit">Cập nhật</button></form>
-      <p class="sub">Secrets được nạp từ .env lúc khởi động, không lưu trong source.</p>
-      <div class="divider"></div>
-      <h2>Xác thực 2 bước <span class="pill ${mfaStatus.enabled ? 'ok' : 'warn'}">${mfaStatus.enabled ? 'ON' : 'OFF'}</span></h2>
-      ${mfaSettingsHtml(mfaStatus.enabled)}</div>`,
+    const [mfaStatus, transport, ov, mon] = await Promise.all([
+      api('/api/mfa/status').catch(() => ({ enabled: false })),
+      api('/api/transport').catch(() => ({})),
+      api('/api/admin/overview').catch(() => ({})),
+      api('/api/monitor/server').catch(() => ({}))
+    ]);
+    const rows = (label, value) => `<div class="timeline-item"><span>${esc(label)}</span><span class="mono" style="grid-column:2/-1">${esc(value ?? '—')}</span></div>`;
+    return { html: `<div class="page-head"><div><span class="page-eyebrow">System settings</span><h1>Cài đặt hệ thống</h1>
+      <p>Các trường hiển thị là giá trị đang có hiệu lực từ API. Muốn đổi ENV, chỉnh file ENV trên VPS và khởi động lại dịch vụ.</p></div>
+      <span class="pill info">VMess only</span></div>
+      <div class="section-grid">
+        <div class="card"><h2>${icon('lock')} General & API</h2>
+          <form id="adminpw"><label>Đổi mật khẩu admin</label>
+          <input id="apw" type="password" minlength="8" required><button style="margin-top:12px" type="submit">Cập nhật</button></form>
+          <p class="sub">Secrets được nạp từ .env lúc khởi động, không lưu trong source.</p></div>
+        <div class="card"><h2>${icon('shield')} Xác thực 2 bước <span class="pill ${mfaStatus.enabled ? 'ok' : 'warn'}">${mfaStatus.enabled ? 'ON' : 'OFF'}</span></h2>
+          ${mfaSettingsHtml(mfaStatus.enabled)}</div>
+      </div>
+      <div class="card"><h2>${icon('route')} Protocol & transport</h2><div class="timeline">
+        ${rows('Protocol', 'VMess · alterId 0 · security auto')}
+        ${rows('Public transport', transport.transport)}
+        ${rows('Host / port', `${transport.host || '—'}:${transport.port || '—'}`)}
+        ${rows('TLS', transport.tls ? `on · ${transport.sni || transport.host || '—'}` : 'off')}
+        ${rows('TLS versions', `${transport.tls_min_version || '—'} → ${transport.tls_max_version || '—'}`)}
+        ${rows('WebSocket path', transport.ws_path)}
+        ${rows('ALPN', (transport.alpn || []).join(', ') || '—')}
+        ${rows('Certificate', transport.certificate_expires || '—')}
+      </div></div>
+      <div class="section-grid">
+        <div class="card"><h2>${icon('server')} Server & monitoring</h2><div class="timeline">
+          ${rows('Endpoint', ov.public_endpoint)}
+          ${rows('Mode', ov.mode)}
+          ${rows('CPU', `${ov.server?.cpu_pct ?? '—'}%`)}
+          ${rows('RAM', `${((Number(ov.server?.ram_used_kb || 0)/1048576).toFixed(2))} GB`)}
+          ${rows('API latency', `${mon.api_latency_ms ?? '—'} ms`)}
+          ${rows('Sing-box', mon.sing_box ? 'running' : 'stopped')}
+        </div></div>
+        <div class="card"><h2>${icon('file')} Logging & system info</h2><div class="timeline">
+          ${rows('Destination log', 'bật/tắt qua TIKTUNNEL_DESTINATION_LOG')}
+          ${rows('Log level', 'TIKTUNNEL_SINGBOX_LOG_LEVEL')}
+          ${rows('Uptime', `${Math.floor(Number(mon.uptime_s || 0)/60)} phút`)}
+          ${rows('Open connections', mon.open_connections ?? 0)}
+          ${rows('Database', 'SQLite · WAL')}
+        </div><p class="sub">Cấu hình nâng cao nằm ở tab Experimental và Wrapper.</p></div>
+      </div>`,
       after: () => {
         bindMfaSettings();
         document.getElementById('adminpw').onsubmit = async (e) => {
@@ -1818,8 +2274,116 @@ async function adminView() {
       } };
   }
 
+  async function networkMapAdmin() {
+    const [n, vpn, m, transport] = await Promise.all([
+      api('/api/monitor/network'), api('/api/admin/vpn/status'), api('/api/monitor/server'), api('/api/transport')
+    ]);
+    const node = (title, sub, metric, state, glyph) => `<div class="node" data-state="${state}">
+      <div class="node-head"><span class="node-title">${icon(glyph)}${esc(title)}</span>
+        <span class="pill ${state === 'ok' ? 'ok' : state === 'bad' ? 'bad' : 'warn'}">${state === 'ok' ? 'up' : state === 'bad' ? 'down' : 'unknown'}</span></div>
+      <div class="node-body"><span>${esc(sub)}</span><b>${esc(metric)}</b></div></div>`;
+    const probes = (n.probes || []).map(p => `<div class="flow-item"><span><b>${esc(p.host)}:${esc(p.port)}</b><small>TCP connect từ máy chủ</small></span>
+      <span class="flow-dir">${p.ok ? `${esc(p.ms)} ms` : 'unreachable'}</span>
+      <span><b>${p.ok ? 'reachable' : 'no route'}</b><small>${esc(p.host)}</small></span></div>`).join('');
+    const allUp = vpn.vpn_core?.sing_box && vpn.vpn_core?.port_mux && !vpn.public_endpoint?.private_host;
+    return { html: `${pageHead('Network topology', 'Sơ đồ hạ tầng',
+      'Các nút và trạng thái lấy từ VPN Core, port-mux và probe TCP thực tế. Không vẽ kết nối chưa được xác nhận.',
+      `<span class="pill info">VMess · ${esc(String(transport.transport || '—').toUpperCase())}</span>`)}
+      ${banner(allUp ? 'ok' : 'bad', 'network', allUp ? 'Hạ tầng VPN hoạt động' : 'Cần kiểm tra hạ tầng',
+        `${esc(String(transport.host || '—'))}:${esc(transport.port || '—')} · ${esc(n.probes?.length || 0)} probe TCP từ máy chủ · mất ${esc(n.packet_loss_pct)}%`,
+        `<span class="pill neutral">Rx ${speedText(n.rates?.rx_bps)}</span><span class="pill neutral">Tx ${speedText(n.rates?.tx_bps)}</span>`)}
+      <div class="card"><div class="subhead"><h2>Network topology</h2></div><div class="topology">
+        ${node('Client VPN', 'Thiết bị bên ngoài', `${m.ws?.active_connections ?? 0} WS aktif`, m.ws?.active_connections > 0 ? 'ok' : 'warn', 'cpu')}
+        ${node('Public endpoint', transport.host || 'chưa cấu hình', `${String(transport.host || '—')}:${transport.port || '—'}`, vpn.public_endpoint?.private_host ? 'bad' : transport.host ? 'ok' : 'warn', 'globe')}
+        ${node('port-mux', 'TLS / HTTP / VMess classify', vpn.vpn_core?.port_mux ? 'running' : 'stopped', vpn.vpn_core?.port_mux ? 'ok' : 'bad', 'route')}
+        ${node('sing-box VMess', 'inbound TCP + WebSocket', vpn.vpn_core?.sing_box ? 'running' : 'stopped', vpn.vpn_core?.sing_box ? 'ok' : 'bad', 'server')}
+        <div class="node-link">${icon('arrow')} client → TLS/TCP → port-mux → VMess inbound → direct</div>
+      </div><div class="subhead"><h2>Connection relationships</h2></div><div class="flow-list">${probes || emptyState('Chưa cấu hình probe')}</div>
+      ${note(n.note || '')}</div>` };
+  }
+
+  async function trafficAnalyticsAdmin() {
+    const [m, us, perf] = await Promise.all([
+      api('/api/monitor/server'), api('/api/admin/users'), api('/api/monitor/performance').catch(() => ({ metrics: [] }))
+    ]);
+    const totals = m.observed_total_bytes || { up: 0, down: 0, total: 0 };
+    const users = [...(us.users || [])].sort((a, b) => (b.used_upload + b.used_download) - (a.used_upload + a.used_download));
+    const max = Math.max(1, ...users.map(u => Number(u.used_upload || 0) + Number(u.used_download || 0)));
+    const metrics = [...(perf.metrics || [])].reverse().slice(0, 14);
+    const peak = metrics.reduce((v, x) => Math.max(v, Number(x.net_rx_bps || 0), Number(x.net_tx_bps || 0)), 0);
+    return { html: `${pageHead('Traffic analytics', 'Phân tích băng thông',
+      'Tổng byte đo được từ traffic_usage, phân bổ theo tài khoản và mẫu băng thông hệ thống.',
+      `<span class="pill neutral">${esc(us.users?.length || 0)} tài khoản</span>`)}
+      <div class="metric-grid">
+        <div class="metric"><span class="metric-label">${icon('download')}Download</span><b class="metric-value">${gb(totals.down)}</b><span class="metric-foot">Tổng hệ thống</span></div>
+        <div class="metric"><span class="metric-label">${icon('upload')}Upload</span><b class="metric-value">${gb(totals.up)}</b><span class="metric-foot">Tổng hệ thống</span></div>
+        <div class="metric"><span class="metric-label">${icon('activity')}Peak NIC</span><b class="metric-value">${speedText(peak)}</b><span class="metric-foot">Mẫu gần nhất</span></div>
+        <div class="metric"><span class="metric-label">${icon('users')}Sessions</span><b class="metric-value">${esc(m.open_connections ?? 0)}</b><span class="metric-foot">Kết nối đang mở</span></div>
+      </div>
+      <div class="card"><div class="panel-head"><h2>Lưu lượng theo tài khoản</h2><span class="sub">Sắp theo tổng đã dùng</span></div>
+        ${users.length ? `<div class="timeline">${users.map(u => { const used = Number(u.used_upload||0)+Number(u.used_download||0);
+          return `<div class="timeline-item"><span>${esc(u.display_name || u.username)}</span>
+            <div class="progress"><div class="progress-fill ${u.exhausted ? 'danger' : ''}" style="width:${Math.round(used/max*100)}%"></div></div>
+            <span>${gb(used)}</span></div>`; }).join('')}</div>` : emptyState('Chưa có tài khoản')}</div>
+      <div class="card"><div class="panel-head"><div><h2>Mẫu băng thông hệ thống</h2><p class="sub">Rx/Tx đo trên NIC của máy chủ · ${metrics.length} mẫu gần nhất</p></div>
+        <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>RX</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>TX</span></div></div>
+        ${metrics.length ? `<div class="chart-wrap"><canvas id="admin-nic-chart" height="150"></canvas></div>
+          <div class="timeline">${metrics.map(x => `<div class="timeline-item"><time>${esc(fmtClock(x.ts))}</time>
+          <span class="sub">RX ${speedText(x.net_rx_bps)} · TX ${speedText(x.net_tx_bps)} · CPU ${esc(x.cpu_pct)}%</span>
+          <span>${esc(x.active_vpn ?? 0)} VPN</span></div>`).join('')}</div>` : emptyState('Chưa có mẫu giám sát')}</div>`,
+      after: () => {
+        if (!metrics.length || !window.Chart) return;
+        const c = chartColors();
+        const mbps = v => Number(v || 0) / 1e6;
+        trackChart(new Chart(document.getElementById('admin-nic-chart'), { type: 'line',
+          data: { labels: metrics.map(x => fmtClock(x.ts)), datasets: [
+            { label: 'RX', data: metrics.map(x => mbps(x.net_rx_bps)), borderColor: c.a, backgroundColor: c.a + '1f', tension: .3, pointRadius: 0, fill: true },
+            { label: 'TX', data: metrics.map(x => mbps(x.net_tx_bps)), borderColor: c.b, backgroundColor: c.b + '1f', tension: .3, pointRadius: 0, fill: true }
+          ] },
+          options: { responsive: true, maintainAspectRatio: false, animation: false, interaction: { intersect: false },
+            plugins: { legend: { display: false } },
+            scales: { x: { grid: { display: false }, ticks: { color: c.tick, maxTicksLimit: 8 } },
+              y: { beginAtZero: true, grid: { color: c.grid }, ticks: { color: c.tick, callback: v => v + ' Mbps' } } } }
+        }));
+      } };
+  }
+
+  async function auditAdmin() {
+    const [s, vpn, transport] = await Promise.all([
+      api('/api/admin/security'), api('/api/admin/vpn/status'), api('/api/transport').catch(() => ({}))
+    ]);
+    const events = s.events || [];
+    const failures = events.filter(e => /fail|denied|lock|invalid|reject/i.test(String(e.action)));
+    const checks = [
+      ['Policy mật khẩu', s.policy?.password || '—', 'info'],
+      ['Session', s.policy?.session || '—', 'info'],
+      ['CSRF', s.policy?.csrf ? 'enabled' : 'disabled', s.policy?.csrf ? 'ok' : 'warn'],
+      ['TLS', transport.tls ? `on · ${transport.sni || transport.host || '—'}` : 'off', transport.tls ? 'ok' : 'warn'],
+      ['Chứng chỉ', transport.certificate_expires || '—', transport.certificate_valid ? 'ok' : 'warn'],
+      ['VPN Core', vpn.vpn_core?.sing_box && vpn.vpn_core?.port_mux ? 'running' : 'stopped', vpn.vpn_core?.sing_box && vpn.vpn_core?.port_mux ? 'ok' : 'bad']
+    ].map(([label, value, cls]) => `<div class="flow-item"><span><b>${esc(label)}</b><small>Cấu hình/trạng thái hiện tại</small></span>
+      <span class="flow-dir"><span class="pill ${cls}">${esc(String(value).slice(0, 48))}</span></span><span></span></div>`).join('');
+    const tlsOk = !!transport.tls && !!transport.certificate_valid;
+    return { html: `${pageHead('Security audit', 'Kiểm toán bảo mật',
+      'Kiểm tra cấu hình và sự kiện xác thực thật. Sự kiện thất bại được ghi nhận như dữ liệu, không tự kết luận là tấn công.',
+      `<span class="pill ${failures.length ? 'warn' : 'ok'}">${failures.length} sự kiện thất bại</span>`)}
+      <div class="metric-grid">
+        ${metricCard('shield', 'TLS', transport.tls ? 'on' : 'off', transport.sni || transport.host || '—', tlsOk ? 'ok' : 'warn')}
+        ${metricCard('file', 'Chứng chỉ', transport.certificate_valid ? 'valid' : 'chưa xác minh', transport.certificate_expires || '—', transport.certificate_valid ? 'ok' : 'warn')}
+        ${metricCard('lock', 'CSRF', s.policy?.csrf ? 'enabled' : 'disabled', 'Bảo vệ write', s.policy?.csrf ? 'ok' : 'bad')}
+        ${metricCard('server', 'VPN Core', vpn.vpn_core?.sing_box && vpn.vpn_core?.port_mux ? 'running' : 'stopped', 'sing-box + port-mux', vpn.vpn_core?.sing_box && vpn.vpn_core?.port_mux ? 'ok' : 'bad')}
+      </div>
+      <div class="card"><div class="subhead"><h2>Configuration audit</h2></div><div class="flow-list">${checks}</div></div>
+      <div class="card"><div class="panel-head"><div><h2>Lịch sử sự kiện</h2><p class="sub">${events.length} bản ghi · audit trail từ API</p></div></div>
+      ${tableScroll(['Thời gian', 'Actor', 'Action', 'Target', 'IP'],
+        events.length ? events.map(e => `<tr><td class="mono">${esc(e.ts.slice(5, 19))}</td><td>${esc(e.actor)}</td>
+          <td>${esc(e.action)}</td><td>${esc(e.target)}</td><td class="mono">${esc(e.ip)}</td></tr>`).join('') : null,
+        'Chưa có sự kiện bảo mật')}</div>` };
+  }
+
   const adminBuilders = { 'Overview': overview, 'Users': users, 'Quota': quota, 'Devices': devices, 'Logs': logs,
-    'Monitoring': monitoring, 'Network': network, 'Diagnostics': diagnosticsTab, 'Research': researchAdmin, 'Security': security, 'Experimental': experimentalAdmin, 'Wrapper': wrapperAdmin, 'Settings': settings };
+    'Monitoring': monitoring, 'Network': network, 'Diagnostics': diagnosticsTab, 'Research': researchAdmin, 'Security': security, 'Experimental': experimentalAdmin, 'Wrapper': wrapperAdmin, 'Settings': settings,
+    'Network Map': networkMapAdmin, 'Traffic Analytics': trafficAnalyticsAdmin, 'Audit': auditAdmin };
   mount('Admin', adminBuilders, 'Overview');
 }
 

@@ -7,9 +7,16 @@ if [ -n "${BASH_VERSION:-}" ]; then eval 'SCRIPT_PATH="${BASH_SOURCE[0]}"'; fi
 ROOT="$(CDPATH= cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
 export ROOT
 if [ -f "$ROOT/.env" ]; then
+  # The documented precedence is process env > .env. Preserve variables that
+  # were already exported before loading the file so deployments/tests can
+  # override any .env value without editing it.
+  _tiktunnel_preserved_env=()
+  for _key in $(compgen -e); do _tiktunnel_preserved_env+=("$_key=${!_key}"); done
   set -a
   . "$ROOT/.env"
   set +a
+  for _assignment in "${_tiktunnel_preserved_env[@]}"; do export "$_assignment"; done
+  unset _tiktunnel_preserved_env _assignment _key
 fi
 PID_DIR="$ROOT/logs"
 SB_PID="$PID_DIR/sing-box.pid"

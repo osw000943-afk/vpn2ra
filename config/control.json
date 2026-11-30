@@ -5,7 +5,7 @@
   "port_mux": true,
   "singbox_ws_host": "127.0.0.1",
   "singbox_ws_port": 23954,
-  "vless_tcp_port": 23955,
+  "vmess_tcp_port": 23955,
   "vpn_mode": "ws",
   "public_transport": "auto",
   "public_https_host": "",
