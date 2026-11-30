@@ -2,7 +2,7 @@
 
 Rootless VPN control panel: admin + up to `MAX_USERS` friends, per-user quota from **real VPN traffic**, live data/speed dashboard, Device Activity, real Network Test, and one-tap Shadowrocket import. Node/Fastify + SQLite (`node:sqlite`) + sing-box VLESS-over-WebSocket.
 
-> **Trạng thái:** E2E 38/38, core 22/22, app API 37/37, TLS/WSS 25/25, system-fix 48/48, config-export 81/81, vpn-architecture 30/30 — tất cả PASS local. Port-mux hỗ trợ HTTPS/WSS với chứng chỉ thật (TLS 1.3, SNI verified) hoặc VLESS TCP rõ ràng khi không có chứng chỉ. Đã truyền thật 8 MiB TCP và 8 MiB VLESS-over-WSS + UDP qua tunnel local; benchmark ghi trong `reports/runtime/`. Không có domain/chứng chỉ production hay thiết bị client ngoài trong workspace này — xem `DEPLOYMENT.md` và `TLS.md`.
+> **Trạng thái:** E2E 38/38, core 22/22, app API 37/37, TLS/WSS 25/25, system-fix 48/48, config-export 83/83, vpn-architecture 33/33 — tất cả PASS local. Port-mux hỗ trợ HTTPS/WSS với chứng chỉ thật (TLS 1.3, SNI verified) hoặc VLESS TCP rõ ràng khi không có chứng chỉ. Đã truyền thật 8 MiB TCP và 8 MiB VLESS-over-WSS + UDP qua tunnel local; benchmark ghi trong `reports/runtime/`. Không có domain/chứng chỉ production hay thiết bị client ngoài trong workspace này — xem `DEPLOYMENT.md` và `TLS.md`.
 
 ## Yêu cầu
 
@@ -70,7 +70,7 @@ Web có thể tắt mà không ảnh hưởng API: `"web_enabled": false` trong 
 npm test                              # E2E 39 checks
 npm run test:core                     # 22 checks: full-tunnel profile, usage, research, compression
 npm run test:app                      # 37 checks: bearer/refresh + /api/vpn/* metrics thật
-npm run test:all                      # tất cả suite (362 checks)
+npm run test:all                      # tất cả suite (367 checks)
 npm run test:system                   # 48 checks: data/realtime/Gaming/API24/restart
 npm run test:config-export            # 67 checks: serializer + UI Khớp cài đặt + SNI thủ công
 npm run test:vpn-architecture         # 23 checks: VPS core / website / client / keepalive

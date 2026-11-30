@@ -1,7 +1,7 @@
 {
   "branch": "api24",
-  "measured_at": "2026-11-29T18:02:41.284Z",
-  "duration_ms": 53,
+  "measured_at": "2026-11-30T00:06:48.531Z",
+  "duration_ms": 77,
   "config": {
     "enabled": true,
     "host": "api24-normal-alisg.tiktokv.com",
@@ -10,12 +10,12 @@
   },
   "dns": {
     "a": [
-      "172.66.1.232",
-      "162.159.141.236"
+      "162.159.141.236",
+      "172.66.1.232"
     ],
     "aaaa": [
-      "2606:4700:7::1e4",
-      "2a06:98c1:58::1e4"
+      "2a06:98c1:58::1e4",
+      "2606:4700:7::1e4"
     ],
     "cname": [
       "api24-normal-alisg.tiktokv.com.cdn.cloudflare.net"
@@ -30,19 +30,19 @@
     "443": {
       "ok": true,
       "port": 443,
-      "ms": 4.16,
+      "ms": 9.81,
       "error": null
     },
     "port_80": {
       "ok": true,
       "port": 80,
-      "ms": 4.22,
+      "ms": 8.42,
       "error": null
     }
   },
   "tls": {
     "ok": true,
-    "ms": 19.36,
+    "ms": 21.63,
     "protocol": "TLSv1.3",
     "alpn": "h2",
     "authorized": true,
@@ -65,43 +65,43 @@
   },
   "http1": {
     "ok": true,
-    "ms": 35.9,
+    "ms": 36.04,
     "path": "/",
     "http_version": "1.1",
     "status": 404,
     "server": "cloudflare",
-    "cf_ray": "a6238657ded492c3-SIN",
+    "cf_ray": "a6259bb91d43fd96-SIN",
     "content_type": "text/html",
     "alt_svc": "h3=\":443\"; ma=86400"
   },
   "http2": {
     "ok": true,
-    "ms": 33.51,
+    "ms": 42.29,
     "path": "/",
     "status": 404,
     "server": "cloudflare",
-    "cf_ray": "a6238657dda87ccb-SIN",
+    "cf_ray": "a6259bb92e191e38-SIN",
     "content_type": "text/html",
     "alt_svc": "h3=\":443\"; ma=86400"
   },
   "websocket": {
     "root": {
       "ok": true,
-      "ms": 35.59,
+      "ms": 51.74,
       "path": "/",
       "status": 404,
       "upgraded": false,
       "server": "cloudflare",
-      "cf_ray": "a6238657ec0fce31-SIN"
+      "cf_ray": "a6259bb92f0bd976-SIN"
     },
     "vpn_path": {
       "ok": true,
-      "ms": 41.24,
+      "ms": 42.37,
       "path": "/vpn",
       "status": 404,
       "upgraded": false,
       "server": "cloudflare",
-      "cf_ray": "a6238657ea4d6020-SIN"
+      "cf_ray": "a6259bb92c94f91c-SIN"
     }
   },
   "classification": {
@@ -120,12 +120,12 @@
     ],
     "dns_destination": {
       "a": [
-        "172.66.1.232",
-        "162.159.141.236"
+        "162.159.141.236",
+        "172.66.1.232"
       ],
       "aaaa": [
-        "2606:4700:7::1e4",
-        "2a06:98c1:58::1e4"
+        "2a06:98c1:58::1e4",
+        "2606:4700:7::1e4"
       ],
       "cname": [
         "api24-normal-alisg.tiktokv.com.cdn.cloudflare.net"
@@ -133,20 +133,20 @@
     },
     "asn": [
       {
-        "ip": "172.66.1.232",
-        "asn": "13335",
-        "prefix": "172.66.0.0/22",
-        "country": "US",
-        "registry": "arin",
-        "allocated": "2015-02-25"
-      },
-      {
         "ip": "162.159.141.236",
         "asn": "13335",
         "prefix": "162.159.128.0/19",
         "country": "US",
         "registry": "arin",
         "allocated": "2013-05-23"
+      },
+      {
+        "ip": "172.66.1.232",
+        "asn": "13335",
+        "prefix": "172.66.0.0/22",
+        "country": "US",
+        "registry": "arin",
+        "allocated": "2015-02-25"
       }
     ],
     "role": "cloudflare_cdn_edge",

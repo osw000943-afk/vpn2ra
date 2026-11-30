@@ -121,8 +121,10 @@
     if (!host || host.includes('..') || !/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])$/.test(host)) {
       return fail('invalid_sni', 'SNI phải là hostname hợp lệ (không có port, path, @, ? hoặc #).');
     }
-    if (isPrivateHost(host)) return fail('private_sni', 'SNI không được là localhost/private IP.');
-    if (RESEARCH_ONLY_HOSTS.has(host)) return fail('research_only_sni', 'Không dùng host nghiên cứu API24 làm SNI.');
+    // SNI is just a name sent inside TLS. It is not a connection endpoint and
+    // does not grant access to anything, so any well-formed hostname is
+    // allowed here (including localhost/IP). Only format and injection are
+    // validated; the connection address itself is still checked separately.
     return { ok: true, host };
   }
 

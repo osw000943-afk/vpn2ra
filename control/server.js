@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
+const http = require('node:http');
 const dns = require('node:dns');
 const crypto = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
@@ -244,6 +245,66 @@ function publicEndpointString() {
   const ep = publicEndpoint();
   return `${ep.transport === 'ws' && ep.tls ? 'wss' : ep.transport}://${ep.host}:${ep.port}`;
 }
+
+// Some provider forwarders pass raw TCP but silently drop WebSocket Upgrade.
+// In that case a VLESS-WS client config can never connect. Probe the public
+// endpoint once at startup (and periodically) and hand clients the transport
+// that actually works, without changing the server's configured transport.
+let wsCapability = { ok: null, at: 0, reason: 'unprobed' };
+function wsUpgradeProbe(origin, path) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => { if (settled) return; settled = true; clearTimeout(hardTimer); resolve(value); };
+    const hardTimer = setTimeout(() => finish({ ok: false, reason: 'probe_timeout' }), 4000);
+    hardTimer.unref();
+    const req = http.request(`${origin}${path}`, {
+      method: 'GET',
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64')
+      },
+      timeout: 3000
+    }, (res) => { res.resume(); finish({ ok: res.statusCode === 101, status: res.statusCode }); });
+    req.on('timeout', () => { req.destroy(); finish({ ok: false, reason: 'timeout' }); });
+    req.on('error', (e) => finish({ ok: false, reason: e.code || e.message }));
+    req.end();
+  });
+}
+function wsProbeToken() {
+  for (const u of cdb.listUsers()) {
+    if (u.revoked_at || u.exhausted === 1 || u.enabled !== 1) continue;
+    const s = cdb.getSubscription(u.id);
+    if (s && !s.revoked_at) return s.token;
+  }
+  return '';
+}
+async function refreshWsCapability() {
+  const ep = publicEndpoint();
+  if (ep.transport !== 'ws') {
+    wsCapability = { ok: true, at: Date.now(), reason: 'transport_not_ws' };
+    return wsCapability;
+  }
+  // The public upgrade handler only accepts /vpn/<token>. Probing an
+  // unauthenticated path would be destroyed locally and look like a broken
+  // forwarder, so use a real active subscription.
+  const token = wsProbeToken();
+  if (!token) {
+    wsCapability = { ok: null, at: Date.now(), reason: 'no_active_subscription' };
+    return wsCapability;
+  }
+  const r = await wsUpgradeProbe(publicOrigin(), `${ep.path || '/vpn'}/${encodeURIComponent(token)}`);
+  wsCapability = { ok: r.ok === true, at: Date.now(), reason: r.reason || `http_${r.status}` };
+  return wsCapability;
+}
+function clientEndpoint() {
+  const ep = publicEndpoint();
+  if (ep.transport === 'ws' && wsCapability.ok === false) {
+    return { ...ep, transport: 'tcp', tls: false, sni: '', path: '', fallback_reason: 'ws_upgrade_unavailable' };
+  }
+  return ep;
+}
 function publicOrigin() {
   const ep = publicEndpoint();
   const scheme = ep.transport === 'ws' && ep.tls ? 'https' : 'http';
@@ -309,7 +370,7 @@ function vlessUri(u, deviceId = null, opts = {}) {
   const s = cdb.getSubscription(u.id);
   if (!v || !s) return null;
   const name = encodeURIComponent(opts.label || u.display_name);
-  const ep = publicEndpoint();
+  const ep = clientEndpoint();
   // A client config pointing at loopback/LAN is never valid for an external
   // iOS device. Refuse to mint one when strict public-endpoint mode is on.
   if (control.require_public_endpoint && isPrivateOrLocalHost(ep.host)) return null;
@@ -684,6 +745,9 @@ app.get('/api', async () => ({
   tls: control.tls_enabled === true,
   ws_path: control.ws_path,
   public_endpoint: publicEndpointString(),
+  client_endpoint: (() => { const c = clientEndpoint();
+    return `${c.transport === 'ws' && c.tls ? 'wss' : c.transport}://${c.host}:${c.port}`; })(),
+  ws_upgrade: { ok: wsCapability.ok, reason: wsCapability.reason },
   web_enabled: control.webEnabled,
   tcp_fast_open: { server: tfoStatus.server, client: tfoStatus.client, mode: tfoStatus.mode, fallback: tfoStatus.fallback },
   api24: { enabled: api24.getConfig().enabled, host: api24.getConfig().host, note: 'Research profile only; never used as the VPN outbound.' },
@@ -1420,6 +1484,8 @@ app.get('/api/friend/servers', async (req, reply) => {
     // instance that owns the account and the sing-box inbound), not a value
     // typed into the browser.
     vpn_server: { ...ep, string: publicEndpointString(),
+      client: clientEndpoint(),
+      ws_upgrade: { ok: wsCapability.ok, reason: wsCapability.reason },
       private_host: isPrivateOrLocalHost(ep.host),
       strict_public: control.require_public_endpoint === true,
       source: 'vpn-core' },
@@ -3139,6 +3205,11 @@ async function main() {
     process.stderr.write(`control failed: could not seed admin from .env: ${e.message}\n`);
     process.exit(1);
   }
+  await refreshWsCapability();
+  if (wsCapability.ok === false) {
+    process.stdout.write(`public WS upgrade unavailable (${wsCapability.reason}); client configs will use VLESS TCP\n`);
+  }
+  setInterval(() => { refreshWsCapability().catch(() => {}); }, 60000).unref();
   await app.listen({ host: control.appHost, port: control.internalPort });
   process.stdout.write(`tiktunnel-control listening on ${control.appHost}:${control.internalPort} public=${control.appPort} mode=${control.publicTransport}\n`);
   sampleSystemRates();

@@ -1,5 +1,21 @@
 # CHANGELOG.md
 
+## 2.3.5 — Sửa iOS → VPS: tự fallback VLESS TCP khi forwarder chặn WS Upgrade
+
+### Root cause
+- `vn-hn.cldcode.host:23952` trả `200` cho HTTP thường nhưng **ECONNRESET** cho mọi request có `Upgrade: websocket` (đã đo trực tiếp bằng WS handshake với token thật: local `101`, remote `ECONNRESET`).
+- Dịch vụ trên VPS lại quảng bá `transport: ws` → "Khớp cài đặt" xuất `vless://...type=ws...` → Shadowrocket/V2BOX trên iPhone không bao giờ kết nối được.
+
+### Fixed
+- Thêm probe WS Upgrade có thời hạn (4s), dùng **token subscription đang hoạt động** và path `/vpn/<token>` thật (probe `/vpn` trần bị chính upgrade handler từ chối → false negative). Chạy lúc startup + mỗi 60s.
+- `vlessUri()` giờ dùng `clientEndpoint()`: nếu WS upgrade không dùng được, tự sinh **VLESS TCP** (`security=none`) thay vì WS — không đổi cấu hình server, không đổi port/API. `/api` và `/api/friend/servers` trả `client_endpoint` + `ws_upgrade` để UI biết.
+- UI "Khớp cài đặt" hiển thị cảnh báo "WS upgrade không dùng được — cấu hình client chuyển sang TCP".
+- **Bỏ giới hạn host của SNI** (localhost/IP/host research đều được phép) — SNI chỉ là tên trong TLS, không phải endpoint. Vẫn giữ validate định dạng, bỏ credential trong URL và encode an toàn. Shadowsocks vẫn báo `sni_unsupported`.
+
+### Verified
+- `npm run test:all`: **367 checks PASS, 0 FAIL** (config-export 83, vpn-architecture 33).
+- Đo trực tiếp: local WS handshake = `101`, remote = `ECONNRESET` → fallback TCP được kích hoạt đúng.
+
 ## 2.3.4 — Giữ kết nối qua NAT, chỉnh SNI thủ công, ổn định
 
 ### Fixed

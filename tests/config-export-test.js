@@ -181,14 +181,16 @@ async function main() {
   check('manual SNI preserves unknown query parameters verbatim', sniExtra.ok && sniExtra.uri.includes('alpn=h2%2Chttp%2F1.1'));
   const tlsSni = exp.serialize(ws, 'v2box', { sni: 'new.example.com' });
   check('manual SNI replaces an existing sni on a TLS config', tlsSni.ok && new URL(tlsSni.uri).searchParams.get('sni') === 'new.example.com');
+  for (const allowed of ['127.0.0.1', 'localhost', 'api24-normal-alisg.tiktokv.com', '10.0.0.5']) {
+    const r = exp.serialize(vless, 'v2box', { sni: allowed });
+    check(`SNI host is not restricted: ${allowed}`, r.ok && r.sni_override === allowed, r.error || '');
+  }
   const vmessSni = exp.serialize(vmess, 'shadowrocket', { sni: 'vm.example.com' });
   check('VMess manual SNI is written into the JSON share link', vmessSni.ok && decodeVMess(vmessSni.uri).sni === 'vm.example.com');
   const ssSni = exp.serialize({ server_name: 'SS node', uri: ssUri }, 'v2box', { sni: 'vpn.example.com' });
   check('Shadowsocks reports SNI as unsupported instead of a fake config', !ssSni.ok && ssSni.error === 'sni_unsupported');
   for (const [bad, expected] of [
     ['https://user:pass@vpn.example.com', 'credentials_in_sni_url'],
-    ['127.0.0.1', 'private_sni'],
-    ['api24-normal-alisg.tiktokv.com', 'research_only_sni'],
     ['not a host!', 'invalid_sni'],
     ['ftp://bad host/x', 'invalid_sni_url']
   ]) {

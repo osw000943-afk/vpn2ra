@@ -50,6 +50,10 @@ Deploy this exact codebase **and the same `database/control.db`** so the UUIDs/t
 
 Only `app_port` should be exposed. Internal ports stay loopback-only.
 
+## Client transport on restricted forwarders
+
+Some providers forward raw TCP but drop WebSocket Upgrade. The control layer probes the public endpoint at startup (using an active subscription token) and, if the upgrade fails, generates **VLESS TCP** client configs instead of VLESS-WS. `/api` exposes `client_endpoint` and `ws_upgrade`; `/api/friend/servers` exposes `vpn_server.client`. No server/port/API setting is changed by this fallback.
+
 ## Managing the VPN core from the website
 
 Admin → **Monitoring → VPN Core trên VPS** shows sing-box / port-mux / watchdog state and the public endpoint, with Status, Health, Start, Stop and Restart buttons. The same actions are available as admin+CSRF APIs:

@@ -1,9 +1,9 @@
 {
   "schema": "tiktunnel.optimization-report.v1",
-  "generated_at": "2026-11-29T18:02:41.316Z",
+  "generated_at": "2026-11-30T00:06:48.545Z",
   "product": {
     "name": "TikTunnl",
-    "version": "2.3.4"
+    "version": "2.3.5"
   },
   "uptime_s": 5,
   "runtime": {
@@ -36,13 +36,13 @@
     "port": 443,
     "timeout_ms": 8000,
     "latest": {
-      "id": 72,
-      "ts": "2026-11-29T18:02:41.285Z",
+      "id": 80,
+      "ts": "2026-11-30T00:06:48.531Z",
       "target": "api24-normal-alisg.tiktokv.com",
       "status": "CDN_EDGE_NO_WEBSOCKET_RELAY",
       "verdict": "evidence",
-      "measured_at": "2026-11-29T18:02:41.284Z",
-      "duration_ms": 53,
+      "measured_at": "2026-11-30T00:06:48.531Z",
+      "duration_ms": 77,
       "classification": {
         "cloudflare": true,
         "role": "cloudflare_cdn_edge",
@@ -51,12 +51,12 @@
       },
       "dns": {
         "a": [
-          "172.66.1.232",
-          "162.159.141.236"
+          "162.159.141.236",
+          "172.66.1.232"
         ],
         "aaaa": [
-          "2606:4700:7::1e4",
-          "2a06:98c1:58::1e4"
+          "2a06:98c1:58::1e4",
+          "2606:4700:7::1e4"
         ],
         "cname": [
           "api24-normal-alisg.tiktokv.com.cdn.cloudflare.net"
@@ -90,43 +90,43 @@
       },
       "http1": {
         "ok": true,
-        "ms": 35.9,
+        "ms": 36.04,
         "path": "/",
         "http_version": "1.1",
         "status": 404,
         "server": "cloudflare",
-        "cf_ray": "a6238657ded492c3-SIN",
+        "cf_ray": "a6259bb91d43fd96-SIN",
         "content_type": "text/html",
         "alt_svc": "h3=\":443\"; ma=86400"
       },
       "http2": {
         "ok": true,
-        "ms": 33.51,
+        "ms": 42.29,
         "path": "/",
         "status": 404,
         "server": "cloudflare",
-        "cf_ray": "a6238657dda87ccb-SIN",
+        "cf_ray": "a6259bb92e191e38-SIN",
         "content_type": "text/html",
         "alt_svc": "h3=\":443\"; ma=86400"
       },
       "websocket": {
         "root": {
           "ok": true,
-          "ms": 35.59,
+          "ms": 51.74,
           "path": "/",
           "status": 404,
           "upgraded": false,
           "server": "cloudflare",
-          "cf_ray": "a6238657ec0fce31-SIN"
+          "cf_ray": "a6259bb92f0bd976-SIN"
         },
         "vpn_path": {
           "ok": true,
-          "ms": 41.24,
+          "ms": 42.37,
           "path": "/vpn",
           "status": 404,
           "upgraded": false,
           "server": "cloudflare",
-          "cf_ray": "a6238657ea4d6020-SIN"
+          "cf_ray": "a6259bb92c94f91c-SIN"
         }
       },
       "bench": null
@@ -136,15 +136,15 @@
   },
   "accounting": {
     "account": {
-      "up": 106286,
-      "down": 603664641,
-      "total": 603770927
+      "up": 115080,
+      "down": 637769677,
+      "total": 637884757
     },
     "measured": {
-      "up": 58622,
-      "down": 603518913,
-      "overhead": 2232,
-      "total": 603577535
+      "up": 67416,
+      "down": 637623949,
+      "overhead": 2552,
+      "total": 637691365
     },
     "drift": {
       "up": 47664,
@@ -163,16 +163,16 @@
     "ws_proxy": true
   },
   "process": {
-    "pid": 18036,
-    "rss_kb": 107820,
+    "pid": 9939,
+    "rss_kb": 110920,
     "fd_count": 32,
     "uptime_s": 5,
-    "cpu_pct": 77.47
+    "cpu_pct": 51.52
   },
   "host": {
-    "ram_used_kb": 3391236,
+    "ram_used_kb": 3317748,
     "ram_total_kb": 8132872,
-    "disk_free": 18255433728,
+    "disk_free": 18244206592,
     "disk_total": 33636024320
   },
   "ws": {
@@ -192,10 +192,10 @@
       "total": 0
     },
     "observed_total_bytes": {
-      "up": 58622,
-      "down": 603518913,
-      "overhead": 2232,
-      "total": 603577535
+      "up": 67416,
+      "down": 637623949,
+      "overhead": 2552,
+      "total": 637691365
     },
     "max_connections": 2000,
     "max_connections_per_user": 8,
@@ -205,15 +205,79 @@
     "tcp_keepalive_ms": 20000
   },
   "traffic": {
-    "up": 58622,
-    "down": 603518913,
-    "total": 603577535
+    "up": 67416,
+    "down": 637623949,
+    "total": 637691365
   },
   "accounts": {
     "friends": 2,
     "max_friends": 2
   },
   "research_runs": [
+    {
+      "ts": "2026-11-30T00:06:48.531Z",
+      "branch": "api24",
+      "target": "api24-normal-alisg.tiktokv.com",
+      "kind": "api24_probe",
+      "status": "CDN_EDGE_NO_WEBSOCKET_RELAY",
+      "verdict": "evidence"
+    },
+    {
+      "ts": "2026-11-30T00:06:47.213Z",
+      "branch": "t15kn",
+      "target": "github.com",
+      "kind": "reachability",
+      "status": "REACHABLE",
+      "verdict": "observed"
+    },
+    {
+      "ts": "2026-11-30T00:06:47.175Z",
+      "branch": "t15kn",
+      "target": "friend1",
+      "kind": "carrier_reconciliation",
+      "status": "MISMATCH",
+      "verdict": "testing"
+    },
+    {
+      "ts": "2026-11-30T00:06:47.172Z",
+      "branch": "t15kn",
+      "target": "friend1",
+      "kind": "carrier_reconciliation",
+      "status": "CONSISTENT",
+      "verdict": "unverified"
+    },
+    {
+      "ts": "2026-11-30T00:05:12.175Z",
+      "branch": "api24",
+      "target": "api24-normal-alisg.tiktokv.com",
+      "kind": "api24_probe",
+      "status": "CDN_EDGE_NO_WEBSOCKET_RELAY",
+      "verdict": "evidence"
+    },
+    {
+      "ts": "2026-11-30T00:05:10.816Z",
+      "branch": "t15kn",
+      "target": "github.com",
+      "kind": "reachability",
+      "status": "REACHABLE",
+      "verdict": "observed"
+    },
+    {
+      "ts": "2026-11-30T00:05:10.776Z",
+      "branch": "t15kn",
+      "target": "friend1",
+      "kind": "carrier_reconciliation",
+      "status": "MISMATCH",
+      "verdict": "testing"
+    },
+    {
+      "ts": "2026-11-30T00:05:10.773Z",
+      "branch": "t15kn",
+      "target": "friend1",
+      "kind": "carrier_reconciliation",
+      "status": "CONSISTENT",
+      "verdict": "unverified"
+    },
     {
       "ts": "2026-11-29T18:02:41.285Z",
       "branch": "api24",
@@ -384,70 +448,6 @@
     },
     {
       "ts": "2026-11-29T15:11:42.876Z",
-      "branch": "t15kn",
-      "target": "github.com",
-      "kind": "reachability",
-      "status": "REACHABLE",
-      "verdict": "observed"
-    },
-    {
-      "ts": "2026-11-29T15:11:42.833Z",
-      "branch": "t15kn",
-      "target": "friend1",
-      "kind": "carrier_reconciliation",
-      "status": "MISMATCH",
-      "verdict": "testing"
-    },
-    {
-      "ts": "2026-11-29T15:11:42.828Z",
-      "branch": "t15kn",
-      "target": "friend1",
-      "kind": "carrier_reconciliation",
-      "status": "CONSISTENT",
-      "verdict": "unverified"
-    },
-    {
-      "ts": "2026-11-29T15:07:41.036Z",
-      "branch": "api24",
-      "target": "api24-normal-alisg.tiktokv.com",
-      "kind": "api24_probe",
-      "status": "CDN_EDGE_NO_WEBSOCKET_RELAY",
-      "verdict": "evidence"
-    },
-    {
-      "ts": "2026-11-29T15:07:39.730Z",
-      "branch": "t15kn",
-      "target": "github.com",
-      "kind": "reachability",
-      "status": "REACHABLE",
-      "verdict": "observed"
-    },
-    {
-      "ts": "2026-11-29T15:07:39.686Z",
-      "branch": "t15kn",
-      "target": "friend1",
-      "kind": "carrier_reconciliation",
-      "status": "MISMATCH",
-      "verdict": "testing"
-    },
-    {
-      "ts": "2026-11-29T15:07:39.683Z",
-      "branch": "t15kn",
-      "target": "friend1",
-      "kind": "carrier_reconciliation",
-      "status": "CONSISTENT",
-      "verdict": "unverified"
-    },
-    {
-      "ts": "2026-11-29T15:04:16.727Z",
-      "branch": "api24",
-      "target": "api24-normal-alisg.tiktokv.com",
-      "kind": "api24_probe",
-      "status": "CDN_EDGE_NO_WEBSOCKET_RELAY",
-      "verdict": "evidence"
-    },
-    {
-      "ts": "2026-11-29T15:04:15.518Z",
       "branch": "t15kn",
       "target": "github.com",
       "kind": "reachability",

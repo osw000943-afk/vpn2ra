@@ -120,6 +120,16 @@ async function main() {
     /chip\.textContent = 'STALE'/.test(appNow) &&
     /if \(es\) \{[\s\S]{0,120}es\.close\(\)/.test(appNow));
 
+  // --- 3b. Client transport follows what the public endpoint actually supports ---
+  check('client URIs use the capability-aware endpoint',
+    /const ep = clientEndpoint\(\);/.test(code) && /await refreshWsCapability\(\)/.test(code));
+  check('WS upgrade probe is bounded and detects a real 101',
+    /wsUpgradeProbe/.test(code) && /res\.statusCode === 101/.test(code) && /timeout: 3000/.test(code));
+  check('discovery exposes client endpoint and WS capability',
+    discovery.status === 200 && !!discovery.data.client_endpoint &&
+    discovery.data.ws_upgrade && typeof discovery.data.ws_upgrade.ok === 'boolean',
+    `${discovery.data.client_endpoint || '-'} ws=${discovery.data.ws_upgrade?.ok}`);
+
   // --- 4. "Khớp cài đặt" uses the VPN server metadata, never the browser ---
   const f = cdb.listUsers().find((u) => !u.revoked_at);
   const fsess = cdb.openSession(f.id, 'friend');

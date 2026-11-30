@@ -69,7 +69,7 @@ function randomId() {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
-const CLIENT_VERSION = '2.3.4';
+const CLIENT_VERSION = '2.3.5';
 function deviceId() {
   let id = localStorage.getItem('tiktunnel_device_id');
   if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
@@ -896,7 +896,7 @@ async function friendView() {
         <p class="sub warn-note">Mình test từ server bằng socks client thành công; lỗi “mất hết mạng” thường nằm ở cài đặt Route/DNS của Shadowrocket trên iPhone, không phải endpoint.</p></div>
       <div class="card"><div class="live-head"><h2>Khớp cài đặt</h2><span class="sub">iOS · dùng chung cấu hình server ở trên</span></div>
         <p class="sub">Chọn server rồi chọn ứng dụng để xuất cấu hình thật. Không đổi UUID, host, port, network, TLS, path hay Host header. SNI chỉ đổi khi bạn chủ động nhập bên dưới; không tự bật TLS.</p>
-        <p class="sub">Nguồn: VPN Core <span class="mono">${esc(d.vpn_server?.string || '—')}</span>${d.vpn_server?.private_host ? ' <span class="pill bad">endpoint localhost/LAN — client bên ngoài không dùng được</span>' : ''}</p>
+        <p class="sub">Nguồn: VPN Core <span class="mono">${esc(d.vpn_server?.string || '—')}</span>${d.vpn_server?.private_host ? ' <span class="pill bad">endpoint localhost/LAN — client bên ngoài không dùng được</span>' : ''}${d.vpn_server?.client?.fallback_reason ? ' <span class="pill warn">WS upgrade không dùng được — cấu hình client chuyển sang TCP</span>' : ''}</p>
         <label class="sub" for="match-server">Server cần xuất</label>
         <select id="match-server" style="margin-top:6px">${d.servers.map((s, i) => `<option value="${i}">${esc(s.server_name || s.name)}</option>`).join('')}</select>
         <details class="adv"><summary>Chỉnh SNI thủ công (nâng cao)</summary>
