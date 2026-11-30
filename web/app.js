@@ -278,6 +278,70 @@ const TAB_META = {
   'Audit': ['shield', 'Kiểm toán'], 'Live Users': ['users', 'Người dùng trực tuyến']
 };
 function tabLabel(k) { return (TAB_META[k] || ['info', k])[1]; }
+
+/* Information architecture: at most six high-level sections per role. Every
+   existing builder stays reachable; related screens live together as sub-tabs
+   instead of flooding the primary navigation. */
+const FRIEND_SECTIONS = [
+  { id: 'overview', label: 'Tổng quan', icon: 'dashboard', tabs: ['Overview'] },
+  { id: 'servers', label: 'Máy chủ', icon: 'server', tabs: ['Servers', 'Gaming', 'Shadowrocket', 'Routing', 'Connection'] },
+  { id: 'analytics', label: 'Phân tích', icon: 'chart', tabs: ['Traffic Analytics', 'Data Usage', 'Network Test'] },
+  { id: 'devices', label: 'Thiết bị', icon: 'cpu', tabs: ['Devices'] },
+  { id: 'diagnostics', label: 'Chẩn đoán', icon: 'activity', tabs: ['Diagnostics', 'Network Map', 'Experimental', 'Research'] },
+  { id: 'settings', label: 'Cài đặt', icon: 'settings', tabs: ['Settings'] }
+];
+const ADMIN_SECTIONS = [
+  { id: 'overview', label: 'Tổng quan', icon: 'dashboard', tabs: ['Overview'] },
+  { id: 'infrastructure', label: 'Hạ tầng', icon: 'server', tabs: ['Monitoring', 'Network', 'Wrapper', 'Network Map'] },
+  { id: 'analytics', label: 'Phân tích', icon: 'chart', tabs: ['Traffic Analytics'] },
+  { id: 'access', label: 'Truy cập', icon: 'users', tabs: ['Users', 'Live Users', 'Quota', 'Devices', 'Logs'] },
+  { id: 'diagnostics', label: 'Chẩn đoán', icon: 'activity', tabs: ['Diagnostics', 'Security', 'Audit', 'Experimental', 'Research'] },
+  { id: 'settings', label: 'Cài đặt', icon: 'settings', tabs: ['Settings'] }
+];
+function slugifyTab(k) {
+  return String(k || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+}
+/* Legacy / friendly deep-link aliases mapping onto real builder keys. */
+const TAB_ALIASES = {
+  'speedtest': 'network-test', 'speed-test': 'network-test', 'test': 'network-test',
+  'connection-config': 'connection', 'connect': 'connection', 'connectivity': 'connection',
+  'server': 'servers', 'gaming-servers': 'gaming', 'gaming-server': 'gaming',
+  'usage': 'data-usage', 'data': 'data-usage', 'traffic': 'traffic-analytics',
+  'security-audit': 'security', 'server-health': 'monitoring', 'health': 'monitoring',
+  'live': 'live-users', 'online': 'live-users', 'accounts': 'users', 'account': 'settings',
+  'network-diagnostics': 'diagnostics', 'experimental-tools': 'experimental',
+  'shadowrocket-config': 'shadowrocket', 'routing-config': 'routing'
+};
+function tabFromHash(builders) {
+  const raw = decodeURIComponent(String(location.hash || '').replace(/^#\/?/, '')).trim();
+  if (!raw) return null;
+  const keys = Object.keys(builders);
+  const norm = slugifyTab(raw);
+  const direct = keys.find((k) => slugifyTab(k) === norm);
+  if (direct) return direct;
+  const alias = TAB_ALIASES[norm];
+  if (alias) {
+    const hit = keys.find((k) => slugifyTab(k) === alias);
+    if (hit) return hit;
+  }
+  return keys.find((k) => String(tabLabel(k)).toLowerCase() === raw.toLowerCase()) || null;
+}
+function buildNavModel(builders) {
+  const keys = Object.keys(builders);
+  const used = new Set();
+  const sections = [];
+  for (const sec of (me?.role === 'admin' ? ADMIN_SECTIONS : FRIEND_SECTIONS)) {
+    const tabs = sec.tabs.filter((k) => keys.includes(k) && !used.has(k));
+    tabs.forEach((k) => used.add(k));
+    if (tabs.length) sections.push({ ...sec, tabs });
+  }
+  const rest = keys.filter((k) => !used.has(k));
+  if (rest.length) sections.push({ id: 'other', label: 'Khác', icon: 'layers', tabs: rest });
+  return sections;
+}
+let navigateTo = null;
+let headerStatusTimer = null;
+
 function shell(title) {
   const theme = localStorage.getItem('tiktunnel_theme') === 'light' ? 'light' : 'dark';
   const collapsed = localStorage.getItem('tiktunnel_sidebar') === 'collapsed';
@@ -290,8 +354,10 @@ function shell(title) {
   return `<div class="layout">
     <aside class="sidebar" id="sidebar">
       <div class="brand"><span class="brand-mark" id="brand-mark"><img src="/assets/branding/mark.svg" alt="" loading="eager" onerror="this.parentElement.textContent='T';this.parentElement.classList.add('fallback')"></span><span><b>TikTunnl</b><small>Cloud VPN Control</small></span></div>
-      <div class="side-label"><span>Navigation</span></div>
-      <nav class="side-nav" id="tabs" aria-label="Điều hướng chính"></nav>
+      <div class="side-scroll">
+        <div class="side-label"><span>Điều hướng</span></div>
+        <nav class="side-nav" id="tabs" aria-label="Điều hướng chính"></nav>
+      </div>
       <div class="side-foot">
         <div class="user-mini"><span class="avatar">${esc(initial)}</span><span><b>${esc(me?.display_name || me?.username || '')}</b><span class="sub">${esc(me?.role || '')}</span></span></div>
         <button class="ghost small" id="theme-toggle" aria-label="${themeLabel}">${icon(themeIcon)}<span>${themeLabel}</span></button>
@@ -301,8 +367,9 @@ function shell(title) {
     </aside>
     <div class="main"><header class="topbar">
       <button class="ghost icon-btn menu-btn" id="menu-toggle" aria-label="Mở menu" aria-expanded="false">${icon('menu')}</button>
-      <div class="crumb"><small>TikTunnl / ${esc(me?.role || '')} / Control plane</small><b id="page-title">${esc(title)}</b></div>
+      <div class="crumb"><small id="crumb-section">TikTunnl / ${esc(me?.role || '')} / Control plane</small><b id="page-title">${esc(title)}</b></div>
       <div class="top-actions">
+        <button class="conn-chip" id="conn-chip" type="button" data-state="unknown" aria-label="Trạng thái kết nối"><span class="conn-dot"></span><span class="conn-text">Đang kiểm tra…</span></button>
         <span class="live-chip" id="live-chip" hidden>LIVE</span>
         <button class="ghost small icon-btn" id="bg-btn" aria-label="Tuỳ chỉnh nền" aria-expanded="false" aria-controls="bg-panel">${icon('sun')}</button>
         <button class="ghost small icon-btn" id="notif-btn" aria-label="Thông báo" aria-expanded="false" aria-controls="notif-panel">${icon('bell')}<span class="badge" id="notif-badge" hidden>0</span></button>
@@ -310,7 +377,36 @@ function shell(title) {
       </div>
       <div class="notif-panel" id="notif-panel" role="dialog" aria-label="Thông báo" hidden></div>
     </header><main id="panel"></main></div></div>
+    <nav class="bottom-nav" id="bottom-nav" aria-label="Điều hướng nhanh"></nav>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>`;
+}
+
+async function refreshHeaderStatus() {
+  const chip = document.getElementById('conn-chip');
+  if (!chip) return;
+  const text = chip.querySelector('.conn-text');
+  try {
+    if (me?.role === 'admin') {
+      const d = await api('/api/admin/vpn/status');
+      const up = !!(d.vpn_core?.sing_box && d.vpn_core?.port_mux);
+      chip.dataset.state = up ? 'connected' : 'failed';
+      chip.title = `sing-box ${d.vpn_core?.sing_box ? 'up' : 'down'} · port-mux ${d.vpn_core?.port_mux ? 'up' : 'down'}`;
+      if (text) text.textContent = up ? 'VPN Core online' : 'VPN Core down';
+    } else {
+      const d = await api('/api/vpn/status');
+      const cs = d.connection_state || {};
+      const state = cs.state || (d.tunnel_active ? 'connected' : 'disconnected');
+      chip.dataset.state = state === 'connected' ? 'connected'
+        : state === 'reconnecting' ? 'reconnecting'
+        : state === 'connection_failed' ? 'failed'
+        : state === 'connecting' || state === 'handshaking' ? 'connecting' : 'disconnected';
+      chip.title = [d.public_endpoint, cs.cause].filter(Boolean).join(' · ');
+      if (text) text.textContent = cs.label || (d.tunnel_active ? 'Connected' : 'Disconnected');
+    }
+  } catch {
+    chip.dataset.state = 'unknown';
+    if (text) text.textContent = 'Không rõ';
+  }
 }
 let notifTimer = null;
 let notifOutside = null;
@@ -340,6 +436,13 @@ async function refreshNotifications() {
   } catch {}
 }
 function bindShell() {
+  const connChip = document.getElementById('conn-chip');
+  if (connChip) connChip.onclick = () => {
+    if (navigateTo) navigateTo(me?.role === 'admin' ? 'Monitoring' : 'Connection');
+  };
+  clearInterval(headerStatusTimer);
+  refreshHeaderStatus();
+  headerStatusTimer = setInterval(refreshHeaderStatus, 20000);
   const notifBtn = document.getElementById('notif-btn');
   const notifPanel = document.getElementById('notif-panel');
   notifBtn.onclick = async () => {
@@ -406,42 +509,115 @@ function mount(title, builders, initial) {
   root.innerHTML = shell(title);
   bindShell();
   const nav = document.getElementById('tabs');
+  const bottomNav = document.getElementById('bottom-nav');
   const keys = Object.keys(builders);
-  const groups = [
-    ['Core', ['Overview', 'Monitoring', 'Network Map', 'Traffic Analytics', 'Connection']],
-    ['Infrastructure', ['Servers', 'Network', 'Gaming', 'Routing', 'Wrapper', 'Experimental', 'Network Test']],
-    ['Access', ['Users', 'Live Users', 'Quota', 'Devices', 'Logs', 'Data Usage', 'Shadowrocket']],
-    ['Assurance', ['Diagnostics', 'Security', 'Audit']],
-    ['System', ['Settings', 'Research']]
-  ];
-  const used = new Set();
-  nav.innerHTML = groups.map(([name, members]) => {
-    const tabKeys = members.filter(k => keys.includes(k) && !used.has(k) && used.add(k));
-    if (!tabKeys.length) return '';
-    return `<div class="side-label"><span>${name}</span></div>` + tabKeys.map(k => {
-      const [glyph, label] = TAB_META[k] || ['info', k];
-      return `<button data-tab="${k}" title="${esc(label)}"><span class="tab-icon">${icon(glyph)}</span><span>${esc(label)}</span></button>`;
-    }).join('');
-  }).join('') + keys.filter(k => !used.has(k)).map(k => {
-    const [glyph, label] = TAB_META[k] || ['info', k];
-    return `<button data-tab="${k}" title="${esc(label)}"><span class="tab-icon">${icon(glyph)}</span><span>${esc(label)}</span></button>`;
-  }).join('');
+  const sections = buildNavModel(builders);
+  const sectionByTab = new Map();
+  sections.forEach((sec) => sec.tabs.forEach((k) => sectionByTab.set(k, sec)));
+  const lastBySection = Object.create(null);
+  let currentTab = null;
   let showSeq = 0;
+
+  const isCollapsed = () => document.documentElement.dataset.sidebar === 'collapsed'
+    && !window.matchMedia('(max-width:980px)').matches;
+  const closeDrawer = () => {
+    document.getElementById('sidebar')?.classList.remove('open');
+    document.getElementById('sidebar-backdrop')?.classList.remove('show');
+    document.getElementById('menu-toggle')?.setAttribute('aria-expanded', 'false');
+  };
+
+  function renderNav() {
+    nav.innerHTML = sections.map((sec) => `<div class="nav-group" data-section="${esc(sec.id)}">
+      <button class="nav-section" data-section-btn="${esc(sec.id)}" type="button" aria-expanded="false" title="${esc(sec.label)}">
+        <span class="tab-icon">${icon(sec.icon)}</span>
+        <span class="nav-section-label">${esc(sec.label)}</span>
+        <span class="chev" aria-hidden="true">${icon('arrow')}</span>
+      </button>
+      <div class="nav-children">
+        ${sec.tabs.map((k) => {
+          const [glyph, label] = TAB_META[k] || ['info', k];
+          return `<button class="nav-tab" data-tab="${esc(k)}" type="button" title="${esc(label)}"><span class="tab-icon">${icon(glyph)}</span><span class="nav-tab-label">${esc(label)}</span></button>`;
+        }).join('')}
+      </div>
+    </div>`).join('');
+    nav.querySelectorAll('[data-tab]').forEach((b) => {
+      b.onclick = () => { show(b.dataset.tab); closeDrawer(); };
+    });
+    nav.querySelectorAll('[data-section-btn]').forEach((b) => {
+      b.onclick = () => {
+        const sec = sections.find((s) => s.id === b.dataset.sectionBtn);
+        if (!sec) return;
+        if (isCollapsed() || sec.tabs.length === 1) { show(lastBySection[sec.id] || sec.tabs[0]); closeDrawer(); return; }
+        const group = b.closest('.nav-group');
+        if (!group.classList.contains('open')) {
+          show(lastBySection[sec.id] || sec.tabs[0]);
+          closeDrawer();
+        } else {
+          group.classList.remove('open');
+          b.setAttribute('aria-expanded', 'false');
+        }
+      };
+    });
+  }
+
+  function renderBottomNav() {
+    if (!bottomNav) return;
+    bottomNav.innerHTML = sections.map((sec) => `<button type="button" data-bottom-section="${esc(sec.id)}" aria-label="${esc(sec.label)}">
+      <span class="tab-icon">${icon(sec.icon)}</span><span class="bn-label">${esc(sec.label)}</span></button>`).join('');
+    bottomNav.querySelectorAll('[data-bottom-section]').forEach((b) => {
+      b.onclick = () => {
+        const sec = sections.find((s) => s.id === b.dataset.bottomSection);
+        if (sec) show(lastBySection[sec.id] || sec.tabs[0]);
+      };
+    });
+  }
+
+  function paintNav(name) {
+    const activeSec = sectionByTab.get(name);
+    if (activeSec) lastBySection[activeSec.id] = name;
+    document.querySelectorAll('#tabs [data-tab]').forEach((b) => {
+      const active = b.dataset.tab === name;
+      b.classList.toggle('active', active);
+      if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('#tabs .nav-group').forEach((g) => {
+      const active = !!activeSec && g.dataset.section === activeSec.id;
+      g.classList.toggle('active', active);
+      g.classList.toggle('open', active);
+      const btn = g.querySelector('.nav-section');
+      if (btn) btn.setAttribute('aria-expanded', active ? 'true' : 'false');
+    });
+    if (bottomNav) {
+      bottomNav.querySelectorAll('[data-bottom-section]').forEach((b) => {
+        const active = !!activeSec && b.dataset.bottomSection === activeSec.id;
+        b.classList.toggle('active', active);
+        if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+      });
+    }
+    const crumb = document.getElementById('crumb-section');
+    if (crumb) crumb.textContent = `TikTunnl / ${me?.role || ''} / ${activeSec ? activeSec.label : 'Control plane'}`;
+    const titleEl = document.getElementById('page-title');
+    if (titleEl) titleEl.textContent = activeSec && activeSec.tabs.length > 1 ? `${activeSec.label} · ${tabLabel(name)}` : tabLabel(name);
+    if (activeSec) {
+      const slug = slugifyTab(name);
+      if (location.hash !== `#/${slug}`) {
+        try { history.replaceState(null, '', `#/${slug}`); } catch { location.hash = `#/${slug}`; }
+      }
+    }
+  }
+
   async function show(name) {
+    if (!keys.includes(name)) name = initial;
     const seq = ++showSeq;
+    currentTab = name;
     if (panelCleanup) { panelCleanup(); panelCleanup = null; }
     resetPanelCharts();
     const chip = document.getElementById('live-chip');
     if (chip) { chip.hidden = true; chip.classList.remove('off'); chip.textContent = 'LIVE'; chip.title = ''; delete chip.dataset.lastUpdate; }
     const titleEl = document.getElementById('page-title');
     if (titleEl) titleEl.textContent = tabLabel(name);
-    document.querySelectorAll('#tabs button').forEach(b => {
-      const active = b.dataset.tab === name;
-      b.classList.toggle('active', active);
-      if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
-    });
-    document.getElementById('sidebar').classList.remove('open');
-    document.getElementById('sidebar-backdrop').classList.remove('show');
+    paintNav(name);
+    closeDrawer();
     const panel = document.getElementById('panel');
     panel.innerHTML = skeleton();
     let timeoutTimer = null;
@@ -464,8 +640,20 @@ function mount(title, builders, initial) {
       if (timeoutTimer) clearTimeout(timeoutTimer);
     }
   }
-  nav.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.tab));
-  show(initial);
+
+  renderNav();
+  renderBottomNav();
+  navigateTo = show;
+  let hashHandler = null;
+  if (window.__ttHashHandler) window.removeEventListener('hashchange', window.__ttHashHandler);
+  hashHandler = () => {
+    const key = tabFromHash(builders);
+    if (key && key !== currentTab) show(key);
+  };
+  window.__ttHashHandler = hashHandler;
+  window.addEventListener('hashchange', hashHandler);
+  const hashKey = tabFromHash(builders);
+  show(hashKey && keys.includes(hashKey) ? hashKey : initial);
 }
 
 async function authScreen() {
@@ -533,11 +721,11 @@ let bgPanelOutside = null;
 function bgById(id) { return BACKGROUNDS.find(b => b.id === id) || BACKGROUNDS[0]; }
 function bgMode() {
   const m = localStorage.getItem(BG_STORE.mode);
-  return ['manual', 'auto', 'system'].includes(m) ? m : 'auto';
+  return ['manual', 'auto', 'system'].includes(m) ? m : 'manual';
 }
 function bgManualPreset() {
   const id = localStorage.getItem(BG_STORE.preset);
-  return BACKGROUNDS.some(b => b.id === id) ? id : 'dreamy-pink';
+  return BACKGROUNDS.some(b => b.id === id) ? id : 'starry-night';
 }
 function bgTimePreset(now = new Date()) {
   const h = now.getHours() + now.getMinutes() / 60;
@@ -1465,17 +1653,41 @@ async function friendView() {
   registerCurrentDevice(dev);
 
   async function overview() {
-    const [u, l] = await Promise.all([api('/api/friend/me'), api('/api/friend/live')]);
+    const [u, l, vp] = await Promise.all([
+      api('/api/friend/me'),
+      api('/api/friend/live'),
+      api('/api/vpn/status').catch(() => ({}))
+    ]);
     const q = Number(u.user.quota_bytes || 0);
     const available = l.data_available !== false;
     const pct = available && q > 0 ? Math.min(100, Number(l.used_bytes || 0) / q * 100) : 0;
     const active = u.user.enabled && !u.user.exhausted;
+    const vState = (vp.connection_state || {}).state;
+    const vLabel = (vp.connection_state || {}).label || (vp.tunnel_active ? 'Đang truyền dữ liệu' : 'Chưa có kết nối');
+    const vTone = vState === 'connected' ? 'ok' : vState === 'connection_failed' ? 'bad' : vState === 'reconnecting' ? 'warn' : 'info';
     return { html: `${pageHead('Workspace', `Xin chào, ${u.user.display_name}`,
       `Tài khoản ${u.user.username} · hạn mức và tốc độ được đọc từ máy chủ.`, connectionPill(l.connection_state, l))}
       ${banner(active ? (l.active ? 'ok' : 'warn') : 'bad', active ? 'pulse' : 'alert',
         active ? 'Tài khoản hoạt động' : 'Tài khoản tạm ngưng',
         active ? (l.active ? 'Đang có lưu lượng đi qua tunnel' : 'Chưa có lưu lượng VPN trong kỳ này') : 'Liên hệ quản trị viên để kích hoạt lại',
         `<span class="pill neutral">${esc(u.user.username)}</span><span class="pill neutral">${esc(u.user.expires_at || 'Không có ngày hết hạn')}</span>`)}
+      <div class="card conn-summary">
+        <div class="panel-head"><div><h2>Trạng thái kết nối</h2><p class="sub">Server, transport và trạng thái VPN được đọc trực tiếp từ máy chủ.</p></div><span class="pill ${vTone}" title="${esc((vp.connection_state || {}).cause || '')}">${esc(vLabel)}</span></div>
+        <div class="live-grid six">
+          ${liveItem('Server đang dùng', esc(vp.public_endpoint || '—'))}
+          ${liveItem('Transport', esc(String(vp.mode || vp.transport_observed || '—').toUpperCase()))}
+          ${liveItem('VPN Core', vp.server_ready ? 'online' : 'chưa xác nhận')}
+          ${liveItem('Cấu hình', vp.config_ready ? 'sẵn sàng' : 'chưa sẵn sàng')}
+          ${liveItem('Lần cuối có traffic', esc(vp.last_traffic_at || '—'))}
+          ${liveItem('Internet', vp.internet_reachable === null || vp.internet_reachable === undefined ? '—' : vp.internet_reachable ? 'reachable' : 'unreachable')}
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="small" data-nav="Connection">Quản lý kết nối</button>
+          <button class="ghost small" data-nav="Servers">Danh sách máy chủ</button>
+          <button class="ghost small" data-nav="Shadowrocket">Cấu hình Shadowrocket</button>
+          <button class="ghost small" data-nav="Network Test">Đo tốc độ</button>
+        </div>
+      </div>
       <div class="metric-grid">
         <div class="metric" data-tone="accent"><span class="metric-label">${icon('activity')}Đã dùng</span><b class="metric-value" id="ov-used">${bytesText(l.used_bytes, available)}</b><span class="metric-foot"><span id="ov-quota-label">${q > 0 ? 'Có giới hạn' : 'Không giới hạn'}</span> · <span id="ov-quota-total">${q > 0 ? gb(q) : '∞'}</span></span></div>
         <div class="metric"><span class="metric-label">${icon('download')}Download</span><b class="metric-value" id="ov-down">${rateText(l.down_bps, l.rate_available !== false)}</b><span class="metric-foot">Tốc độ thực đo</span></div>
@@ -1494,6 +1706,9 @@ async function friendView() {
         <div class="live-item"><span>Upload</span><b>${gb(u.user.used_upload)}</b></div>
         <div class="live-item"><span>Download</span><b>${gb(u.user.used_download)}</b></div></div></div>`,
       after: () => {
+        document.querySelectorAll('[data-nav]').forEach((b) => {
+          b.onclick = () => { if (navigateTo) navigateTo(b.dataset.nav); };
+        });
         const chart = liveChart('live-speed-chart');
         const apply = (d, fallback, intervalMs, ts) => {
           const l = fallback ? d : d.live;
@@ -1854,6 +2069,8 @@ async function friendView() {
       health_unreachable: 'Endpoint public không phản hồi /health.'
     }[ec?.reason] || 'Endpoint chưa được xác minh.';
     return { html: `<div class="card"><h2>Add to Shadowrocket <span class="pill ok">Stable</span></h2>
+      <div class="row" style="margin-bottom:6px"><button class="ghost small" data-nav="Servers">Danh sách máy chủ</button><button class="ghost small" data-nav="Gaming">Gaming Servers</button><button class="ghost small" data-nav="Routing">Định tuyến</button></div>
+      <p class="sub">Cấu hình được sinh từ server và tài khoản của bạn. Đổi server ở mục Máy chủ nếu cần.</p>
       ${i.ok ? `${!endpointOk ? `<div class="diag-item" style="border-color:var(--warn)"><div class="diag-head"><span class="pill warn">CẦN SỬA</span><b>${esc(ec.endpoint)}</b></div>
         <p>${esc(endpointReason)}</p>${ec.fix ? `<p class="sub">Cách sửa: ${esc(ec.fix)}</p>` : ''}
         <p class="sub">Chạy tab <b>Chẩn đoán</b> để xem chi tiết. URL sai sẽ khiến app báo “URL máy chủ gặp sự cố”.</p></div>` : ''}
@@ -1874,6 +2091,9 @@ async function friendView() {
       <li>App hiện hộp thoại thêm server/subscription → bấm xác nhận.</li>
       <li>Chọn node, bật VPN. Nếu app không mở: copy URI → Shadowrocket → + → Import from Clipboard.</li></ol></div>`,
       after: () => {
+        document.querySelectorAll('[data-nav]').forEach((b) => {
+          b.onclick = () => { if (navigateTo) navigateTo(b.dataset.nav); };
+        });
         if (!i.ok) return;
         const tap = (link) => {
           if (!ready) { toast('Server hoặc tài khoản chưa sẵn sàng'); return; }
@@ -1926,7 +2146,7 @@ async function friendView() {
     }).join('');
     return { html: `${pageHead('Infrastructure', 'Quản lý máy chủ',
       'Hai node dùng chung UUID và endpoint; Gaming chỉ đổi cấu hình client. Không tạo server vật lý mới.',
-      `<span class="pill ${ep.private_host ? 'bad' : 'ok'}">${ep.private_host ? 'Endpoint riêng' : 'Endpoint public'}</span>`)}
+      `<div class="row"><span class="pill ${ep.private_host ? 'bad' : 'ok'}">${ep.private_host ? 'Endpoint riêng' : 'Endpoint public'}</span><button class="ghost small" data-nav="Shadowrocket">Cấu hình Shadowrocket</button></div>`)}
       ${ec && !ec.ok ? `<div class="diag-item" data-status="WARNING"><div class="diag-head"><span class="pill warn">Endpoint</span><b>${esc(ec.endpoint)}</b></div><p>${esc(ec.reason)}</p>${note(ec.fix || '', 'sub')}</div>` : ''}
       ${banner(ep.private_host ? 'bad' : 'ok', 'server', ep.private_host ? 'Endpoint chưa ở dạng public' : 'VPN Core sẵn sàng',
         `${esc(ep.string || '—')} · ${esc(ep.client?.fallback_reason ? 'WS upgrade không dùng được, client chuyển sang TCP' : 'VMess ' + String(ep.transport || '—').toUpperCase())}`,
@@ -1959,6 +2179,9 @@ async function friendView() {
         <li>Nếu bật VPN là mất hết mạng, thử nút <b>“Dùng IP”</b> — vẫn giữ Host header đúng.</li></ol>
         ${note(d.note || '')}</div>`,
       after: () => {
+        document.querySelectorAll('[data-nav]').forEach((b) => {
+          b.onclick = () => { if (navigateTo) navigateTo(b.dataset.nav); };
+        });
         document.querySelectorAll('[data-srv-add]').forEach(b => b.onclick = () => {
           const s = d.servers[Number(b.dataset.srvAdd)];
           if (!s?.link) { toast('Server chưa sẵn sàng'); return; }
