@@ -1693,6 +1693,57 @@ async function adminView() {
       } };
   }
 
+  async function wrapperAdmin() {
+    let d;
+    try { d = await api('/api/admin/wrapper'); } catch (e) { d = { ok: false, error: e.message }; }
+    const c = d.config || {};
+    const scopeOpts = ['all', 'main', 'gaming', 'personal'];
+    return { html: `<div class="card"><h2>Global WebSocket Wrapping</h2>
+      <p class="sub">Mot lop transport chung cho moi server node (main, gaming, personal va node moi). UUID, ten va ID server khong doi. Mac dinh tat.</p>
+      ${d.ok ? `<form id="wrapper-form">
+        <label><input type="checkbox" id="w-enabled" ${c.enabled ? 'checked' : ''}> Bat wrapping toan he thong</label>
+        <div class="row"><div style="flex:1"><label>Transport type</label><select id="w-type"><option value="ws" ${c.type==='ws'?'selected':''}>ws</option><option value="wss" ${c.type==='wss'?'selected':''}>wss</option></select></div>
+        <div style="flex:1"><label>Scope</label><select id="w-scope">${scopeOpts.map(v => `<option value="${v}" ${c.scope===v?'selected':''}>${v}</option>`).join('')}</select></div></div>
+        <div class="row"><div style="flex:1"><label>WebSocket Path</label><input id="w-path" value="${esc(c.path || '/vpn')}"></div>
+        <div style="flex:1"><label>WebSocket Host</label><input id="w-host" value="${esc(c.host || '')}"></div></div>
+        <div class="row"><div style="flex:1"><label>Connect timeout (ms)</label><input id="w-timeout" type="number" value="${esc(c.connect_timeout || 10000)}"></div>
+        <div style="flex:1"><label>Keepalive (ms)</label><input id="w-keepalive" type="number" value="${esc(c.keepalive_interval || 20000)}"></div></div>
+        <div class="row"><div style="flex:1"><label>Max frame size</label><input id="w-frame" type="number" value="${esc(c.max_frame_size || 1048576)}"></div>
+        <div style="flex:1"><label>TLS</label><select id="w-tls"><option value="0" ${!c.tls_enabled?'selected':''}>off</option><option value="1" ${c.tls_enabled?'selected':''}>on</option></select></div></div>
+        <label><input type="checkbox" id="w-gaming" ${c.gaming_enabled ? 'checked' : ''}> Ap dung cho Gaming server</label>
+        <label><input type="checkbox" id="w-personal" ${c.personal_enabled ? 'checked' : ''}> Ap dung cho Personal server</label>
+        <p class="sub">Binary mode luon bat (khong Base64). Gia tri .env la mac dinh luc khoi dong; override co hieu luc ngay voi cau hinh client duoc tao.</p>
+        <div class="row" style="margin-top:12px"><button type="submit">Luu Global Wrapper</button><button type="button" class="ghost" id="w-reset">Ve mac dinh .env</button></div>
+      </form>` : errorState(d.error)}`,
+      after: () => {
+        if (!d.ok) return;
+        const form = document.getElementById('wrapper-form');
+        if (form) form.onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            await api('/api/admin/wrapper', { method: 'POST', body: JSON.stringify({
+              enabled: document.getElementById('w-enabled').checked,
+              type: document.getElementById('w-type').value,
+              scope: document.getElementById('w-scope').value,
+              path: document.getElementById('w-path').value.trim(),
+              host: document.getElementById('w-host').value.trim(),
+              connect_timeout: Number(document.getElementById('w-timeout').value),
+              keepalive_interval: Number(document.getElementById('w-keepalive').value),
+              max_frame_size: Number(document.getElementById('w-frame').value),
+              tls_enabled: document.getElementById('w-tls').value === '1',
+              gaming_enabled: document.getElementById('w-gaming').checked,
+              personal_enabled: document.getElementById('w-personal').checked
+            }) });
+            toast('Da luu Global Wrapper'); mount('Admin', adminBuilders, 'Wrapper');
+          } catch (err) { toast(err.message); }
+        };
+        const reset = document.getElementById('w-reset'); if (reset) reset.onclick = async () => {
+          try { await api('/api/admin/wrapper/reset', { method: 'POST', body: '{}' }); toast('Da ve mac dinh .env'); mount('Admin', adminBuilders, 'Wrapper'); }
+          catch (e) { toast(e.message); }
+        };
+      } };
+  }
+
   async function settings() {
     const mfaStatus = await api('/api/mfa/status').catch(() => ({ enabled: false }));
     return { html: `<div class="card"><h2>Settings</h2><form id="adminpw"><label>Đổi mật khẩu admin</label>
@@ -1768,7 +1819,7 @@ async function adminView() {
   }
 
   const adminBuilders = { 'Overview': overview, 'Users': users, 'Quota': quota, 'Devices': devices, 'Logs': logs,
-    'Monitoring': monitoring, 'Network': network, 'Diagnostics': diagnosticsTab, 'Research': researchAdmin, 'Security': security, 'Experimental': experimentalAdmin, 'Settings': settings };
+    'Monitoring': monitoring, 'Network': network, 'Diagnostics': diagnosticsTab, 'Research': researchAdmin, 'Security': security, 'Experimental': experimentalAdmin, 'Wrapper': wrapperAdmin, 'Settings': settings };
   mount('Admin', adminBuilders, 'Overview');
 }
 

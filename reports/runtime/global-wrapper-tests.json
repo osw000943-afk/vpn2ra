@@ -1,0 +1,142 @@
+{
+  "generated_at": "2026-11-30T04:58:29.295Z",
+  "passed": 27,
+  "failed": 0,
+  "results": [
+    {
+      "name": "env defaults parse all wrapper variables",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "default config validates",
+      "status": "PASS",
+      "detail": "[]"
+    },
+    {
+      "name": "validation rejects invalid_wrapper_path",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "validation rejects invalid_wrapper_type",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "validation rejects invalid_wrapper_host",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "validation rejects wss_requires_tls",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "validation rejects binary_mode_required",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "validation rejects invalid_connect_timeout",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "validation rejects invalid_keepalive_interval",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "validation rejects invalid_max_frame_size",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "validation rejects invalid_wrapper_scope",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "scope all enables every node",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "endpoint wrapped to binary WS",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "connection config wrapped without changing destination",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "URI wrap preserves UUID, host authority and fragment",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "URI wrap sets binary WS transport",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "gaming profile wrap preserves metadata and UDP encoding",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "gaming profile wrap sets WS headers",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "gaming-only scope excludes main and personal",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "gaming toggle excludes gaming only",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "personal toggle excludes personal only",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "disabled wrapper is a no-op",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "admin API has admin guard and CSRF",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "global wrapper applied at shared config chokepoint",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": ".env.example documents every wrapper variable",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "admin UI exposes only to admin tab",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "real-data integration test exists",
+      "status": "PASS",
+      "detail": ""
+    }
+  ]
+}

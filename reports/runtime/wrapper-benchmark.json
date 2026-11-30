@@ -1,0 +1,53 @@
+{
+  "measured_at": "2026-11-30T04:58:31.700Z",
+  "conditions": {
+    "iterations": 2000,
+    "workload": "gaming profile wrap + VLESS URI wrap (main/gaming/personal use the same transform)",
+    "note": "Real measurements on this host. Transform overhead is CPU-only config work; live tunnel latency/throughput is referenced from transport-benchmark.json (loopback, same host). No synthetic numbers."
+  },
+  "uri_latency_ms": {
+    "samples": 200,
+    "median": 0.4443
+  },
+  "transforms": [
+    {
+      "label": "applyUri",
+      "iterations": 2000,
+      "elapsed_ms": 725.7,
+      "per_op_ms": 0.3629,
+      "cpu_user_us": 601831,
+      "cpu_system_us": 54520,
+      "rss_delta_kb": 7460
+    },
+    {
+      "label": "applyProfile (gaming outbound)",
+      "iterations": 2000,
+      "elapsed_ms": 657.85,
+      "per_op_ms": 0.3289,
+      "cpu_user_us": 516231,
+      "cpu_system_us": 52778,
+      "rss_delta_kb": 384
+    },
+    {
+      "label": "disabled no-op applyUri",
+      "iterations": 2000,
+      "elapsed_ms": 730.41,
+      "per_op_ms": 0.3652,
+      "cpu_user_us": 533996,
+      "cpu_system_us": 71481,
+      "rss_delta_kb": 512
+    }
+  ],
+  "transport_reference": {
+    "measured_at": "2026-11-30T04:28:29.957Z",
+    "raw_rtt_median_ms": 0.346,
+    "engine_rtt_median_ms": 0.444,
+    "raw_throughput_mbps": 843.293,
+    "engine_throughput_mbps": 1558.194
+  },
+  "interpretation": {
+    "binary_frames": "The wrapper never converts payload to Base64; it only rewrites URI/profile transport fields.",
+    "enabled_cost": "Per-operation cost is measured above; it happens once when a client config is generated, not per packet.",
+    "disabled_cost": "With WRAPPER_ENABLED=0 the transform returns the original URI/profile untouched."
+  }
+}

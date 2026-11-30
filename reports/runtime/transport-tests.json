@@ -1,0 +1,282 @@
+{
+  "generated_at": "2026-11-30T04:57:44.555Z",
+  "passed": 55,
+  "failed": 0,
+  "results": [
+    {
+      "name": "config basic validation",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config fields independent",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config buildUrl uses address and path",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config wss requires tls",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config forbids disabling verification",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config rejects bad path",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config restricts alpn",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "codec zero-copy passthrough",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "codec round trip",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "codec handles partial fragments",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "codec rejects text frames",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "codec enforces frame limit",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "codec reset releases fragments",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "buffer preserves FIFO order",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "buffer enforces limits",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "buffer clear releases references",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "pool reuses buffers",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health starts idle",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health websocket open is not connected",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health tunnel ready",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health internet reachable",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health only connected after traffic",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health clears confirmations on close",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health detects missed pong",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health closes on heartbeat timeout",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "reconnect exponential backoff",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "reconnect respects max attempts",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "reconnect stops at limit",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "reconnect resets after success",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "reconnect cancellation",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "diagnostics redacts secrets",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "diagnostics ring bounded",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "diagnostics records close reasons",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "engine binary transmission preserves bytes and order",
+      "status": "PASS",
+      "detail": "40/40 frames"
+    },
+    {
+      "name": "engine does not report false connected",
+      "status": "PASS",
+      "detail": "websocket_open"
+    },
+    {
+      "name": "engine drains outbound buffer",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "engine large binary payload",
+      "status": "PASS",
+      "detail": "4194304 bytes"
+    },
+    {
+      "name": "engine concurrent connections",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "engine slow network keeps order",
+      "status": "PASS",
+      "detail": "0,1,2,3,4"
+    },
+    {
+      "name": "engine slow network latency observed",
+      "status": "PASS",
+      "detail": "701ms"
+    },
+    {
+      "name": "engine reconnects after server disconnect",
+      "status": "PASS",
+      "detail": "reconnects=1"
+    },
+    {
+      "name": "engine preserves queued writes during reconnect",
+      "status": "PASS",
+      "detail": "received=9,8"
+    },
+    {
+      "name": "engine handles network change via retarget",
+      "status": "PASS",
+      "detail": "received=1,2"
+    },
+    {
+      "name": "engine reports DNS failure without false connect",
+      "status": "PASS",
+      "detail": "getaddrinfo ENOTFOUND host-does-not-exist.invalid connects=0"
+    },
+    {
+      "name": "engine rejects untrusted TLS certificate",
+      "status": "PASS",
+      "detail": "self-signed certificate; if the root CA is installed locally, try running Node.js with --use-system-ca code=DEPTH_ZERO_SELF_SIGNED_CERT"
+    },
+    {
+      "name": "engine long-running heartbeat active",
+      "status": "PASS",
+      "detail": "ping=3 pong=3 state=websocket_open open=true failures=0 events=[{\"at\":1796014660222,\"type\":\"connect_attempt\",\"detail\":\"ws://127.0.0.1:36883\"}]"
+    },
+    {
+      "name": "engine heartbeat does not fake traffic state",
+      "status": "PASS",
+      "detail": "websocket_open"
+    },
+    {
+      "name": "engine memory bounded after traffic",
+      "status": "PASS",
+      "detail": "1024 kB"
+    },
+    {
+      "name": "engine diagnostics ring bounded",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "engine cpu usage measured",
+      "status": "PASS",
+      "detail": "24230 us"
+    },
+    {
+      "name": "engine sustained traffic delivered",
+      "status": "PASS",
+      "detail": "300/300 frames"
+    },
+    {
+      "name": "server rejects unauthenticated upgrade",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "server relays binary frames through handler",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "server ignores untrusted Host header",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "server enforces frame size limit",
+      "status": "PASS",
+      "detail": "close=1009"
+    }
+  ]
+}

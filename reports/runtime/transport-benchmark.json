@@ -1,0 +1,72 @@
+{
+  "measured_at": "2026-11-30T04:28:29.957Z",
+  "conditions": {
+    "host": "127.0.0.1 loopback",
+    "tls": false,
+    "transport": "ws binary frames",
+    "server": "single local echo WebSocketServer shared by both runs",
+    "payload_bytes": 1000,
+    "rtt_iterations": 100,
+    "throughput_chunks": 24,
+    "chunk_bytes": 262144,
+    "note": "Real measurements on loopback only. This is a transport microbenchmark, not a VPN end-to-end test. No synthetic values."
+  },
+  "current_raw_ws": {
+    "connectMs": {
+      "samples": 6,
+      "median": 2.812,
+      "average": 4.019
+    },
+    "roundTripMs": {
+      "samples": 100,
+      "median": 0.346,
+      "p95": 2.208
+    },
+    "throughputMbps": {
+      "samples": 1,
+      "median": 843.293
+    },
+    "measuredFrameOverheadBytes": 14
+  },
+  "websocket_transport_engine": {
+    "connectMs": {
+      "samples": 6,
+      "median": 2.374,
+      "average": 2.118
+    },
+    "roundTripMs": {
+      "samples": 100,
+      "median": 0.444,
+      "p95": 1.291
+    },
+    "throughputMbps": {
+      "samples": 1,
+      "median": 1558.194
+    },
+    "measuredFrameOverheadBytes": 14,
+    "engineCounters": {
+      "connectAttempts": 1,
+      "connects": 1,
+      "reconnects": 0,
+      "connectFailures": 0,
+      "framesSent": 124,
+      "framesReceived": 124,
+      "bytesSent": 6391456,
+      "bytesReceived": 6391456,
+      "pingsSent": 0,
+      "pongsReceived": 0,
+      "heartbeatMisses": 0,
+      "idleCloses": 0,
+      "overflows": 0,
+      "frameErrors": 0,
+      "backpressureEvents": 0,
+      "reconnectsExhausted": 0
+    }
+  },
+  "comparison": {
+    "connect_median_ratio": 0.844,
+    "rtt_median_ratio": 1.283,
+    "throughput_ratio": 1.848,
+    "overhead_equal": true
+  }
+}

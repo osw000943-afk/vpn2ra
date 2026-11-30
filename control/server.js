@@ -18,6 +18,7 @@ const envcfg = require('../config/runtime');
 const { runDiagnostics } = require('./diagnostics');
 const research = require('./research');
 const api24 = require('./api24');
+const globalWrapper = require('./global-wrapper');
 const tfo = require('./tfo');
 const mfa = require('./mfa');
 const { certificateInfo } = require('./tls');
@@ -299,11 +300,11 @@ async function refreshWsCapability() {
 }
 function clientEndpoint() {
   const ep = publicEndpoint();
-  if (ep.transport === 'ws' && wsCapability.ok === false) {
+  if (ep.transport === 'ws' && wsCapability.ok === false && !globalWrapper.isEnabled()) {
     // Keep TLS/SNI: a TLS-only mux rejects plaintext TCP on its public port.
     return { ...ep, transport: 'tcp', path: '', fallback_reason: 'ws_upgrade_unavailable' };
   }
-  return ep;
+  return globalWrapper.applyEndpoint(ep);
 }
 function publicOrigin() {
   const ep = publicEndpoint();
@@ -328,7 +329,8 @@ function endpointConnectionDefaults(ep, overrides = {}) {
   };
 }
 function effectiveConnectionConfig(userId, ep, overrides) {
-  return sniConfig.resolve(endpointConnectionDefaults(ep, overrides), cdb.getConnectionConfig(userId));
+  const resolved = sniConfig.resolve(endpointConnectionDefaults(ep, overrides), cdb.getConnectionConfig(userId));
+  return globalWrapper.applyConnectionConfig(resolved, { serverType: overrides && overrides.serverType });
 }
 function connectionConfigResponse(userId, ep, overrides) {
   const saved = cdb.getConnectionConfig(userId);
@@ -466,7 +468,7 @@ function vlessUri(u, deviceId = null, opts = {}) {
   // refused when strict public-endpoint mode is on (the deployed default).
   if (!ep.host) return null;
   if (control.require_public_endpoint && isPrivateOrLocalHost(ep.host)) return null;
-  const eff = effectiveConnectionConfig(u.id, ep, { wsPath: s.path });
+  const eff = effectiveConnectionConfig(u.id, ep, { wsPath: s.path, serverType: opts.serverType || 'main' });
   const server = opts.server || eff.destinationDomain || ep.host;
   if (ep.transport === 'tcp') {
     // A TLS-only mux needs TLS even on the raw TCP fallback path.
@@ -525,10 +527,10 @@ function experimentalUri(u, deviceId = null) {
       `path=${encodeURIComponent(pathValue)}`,
       `host=${host}`, `security=${security}`, `sni=${sni}`
     ].join('&');
-    return `vless://${uuid}@${address}:${port}?${q}#${name}`;
+    return globalWrapper.applyUri(`vless://${uuid}@${address}:${port}?${q}#${name}`, { serverType: 'main' });
   }
   const security = cfg.tls_mode === 'tls' ? 'tls' : 'none';
-  return `vless://${uuid}@${address}:${port}?encryption=none&type=tcp&security=${security}&sni=${sni}#${name}`;
+  return globalWrapper.applyUri(`vless://${uuid}@${address}:${port}?encryption=none&type=tcp&security=${security}&sni=${sni}#${name}`, { serverType: 'main' });
 }
 function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
   const v = cdb.getVpnClient(u.id);
@@ -637,7 +639,7 @@ function buildGamingProfile(u, deviceId = null, opts = {}) {
   if (!v || !s) return null;
   const ep = clientEndpoint();
   const tcp = ep.transport === 'tcp';
-  const eff = effectiveConnectionConfig(u.id, ep, { wsPath: s.path });
+  const eff = effectiveConnectionConfig(u.id, ep, { wsPath: s.path, serverType: opts.serverType || 'gaming' });
   const enableTfo = opts.tfo === true
     || (opts.tfo === undefined && String(control.client_tfo_mode || 'auto').toLowerCase() === 'on');
   const outbound = {
@@ -1459,6 +1461,36 @@ app.post('/api/admin/api24', async (req, reply) => {
   cdb.securityEvent('admin', 'api24_config_updated', next.host, clientIp(req), `enabled=${next.enabled}`);
   return reply.send({ ok: true, branch: api24.BRANCH, config: next });
 });
+
+// ---- Global WebSocket Wrapping: applies to every virtual server node ----
+app.get('/api/admin/wrapper', async (req, reply) => {
+  if (!guard(req, reply, 'admin')) return;
+  return reply.header('Cache-Control', 'no-store').send({ ok: true, ...globalWrapper.snapshot() });
+});
+app.post('/api/admin/wrapper', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  if (rateLimited(req, 'wrapper_update', 12, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  const b = req.body || {};
+  const candidate = { ...globalWrapper.getConfig() };
+  const keys = ['enabled', 'type', 'path', 'host', 'tls_enabled', 'connect_timeout', 'keepalive_interval',
+    'binary_mode', 'max_frame_size', 'scope', 'gaming_enabled', 'personal_enabled'];
+  for (const key of keys) if (b[key] !== undefined) candidate[key] = b[key];
+  const validation = globalWrapper.validate(candidate);
+  if (!validation.ok) return reply.code(400).send({ ok: false, error: validation.errors[0].code, validation });
+  try {
+    fs.mkdirSync(path.join(ROOT, 'backups'), { recursive: true });
+    fs.writeFileSync(path.join(ROOT, 'backups', 'wrapper-config.last.json'), JSON.stringify(globalWrapper.getConfig(), null, 2) + '\n', { mode: 0o600 });
+  } catch {}
+  const next = globalWrapper.setConfig(candidate);
+  cdb.securityEvent('admin', 'wrapper_config_updated', clientIp(req), `enabled=${next.enabled} type=${next.type} scope=${next.scope}`);
+  return reply.send({ ok: true, config: next, note: 'Env defaults are read at startup; this override takes effect immediately for generated client configs.' });
+});
+app.post('/api/admin/wrapper/reset', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  const next = globalWrapper.resetConfig();
+  cdb.securityEvent('admin', 'wrapper_config_reset', clientIp(req), `enabled=${next.enabled}`);
+  return reply.send({ ok: true, config: next });
+});
 app.post('/api/admin/api24/run', async (req, reply) => {
   const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
   if (rateLimited(req, 'api24_run', 5, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
@@ -1571,7 +1603,7 @@ app.get('/api/friend/profile', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const u = cdb.getUser(a.user.id) || a.user;
   if (!accountReady(u)) return reply.code(403).send({ ok: false, error: 'account_not_ready' });
-  const profile = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  const profile = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1', serverType: 'main' });
   if (!profile) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
   return reply.header('Cache-Control', 'no-store').send({ ok: true, ...profile });
 });
@@ -1579,7 +1611,7 @@ app.get('/api/friend/gaming/profile', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const u = cdb.getUser(a.user.id) || a.user;
   if (!accountReady(u)) return reply.code(403).send({ ok: false, error: 'account_not_ready' });
-  const profile = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  const profile = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1', serverType: 'gaming' });
   if (!profile) return reply.code(409).send({ ok: false, error: 'config_not_ready' });
   return reply.header('Cache-Control', 'no-store').send({ ok: true, ...profile });
 });
@@ -1604,11 +1636,11 @@ app.get('/api/friend/servers', async (req, reply) => {
   // Each node owns its client-visible label. Without an explicit label the
   // VLESS fragment falls back to the account name, which is why the Gaming
   // node was imported as the user's username.
-  const gamingUri = vlessUri(u, req.query.device, { label: SERVER_META.gaming.server_name });
-  const gamingUriIp = ipv4 ? vlessUri(u, req.query.device, { server: ipv4, label: `${SERVER_META.gaming.server_name} (IP)` }) : null;
+  const gamingUri = vlessUri(u, req.query.device, { label: SERVER_META.gaming.server_name, serverType: 'gaming' });
+  const gamingUriIp = ipv4 ? vlessUri(u, req.query.device, { server: ipv4, label: `${SERVER_META.gaming.server_name} (IP)`, serverType: 'gaming' }) : null;
   const endpointCheck = s ? await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid) : null;
   const full = buildFullTunnelProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
-  const gaming = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
+  const gaming = buildGamingProfile(u, req.query.device, { tfo: req.query.tfo === '1', serverType: 'gaming' });
   const smart = buildSmartProfile(u, req.query.device, { tfo: req.query.tfo === '1' });
   const ep = publicEndpoint();
   return reply.header('Cache-Control', 'no-store').send({
