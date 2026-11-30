@@ -54,15 +54,11 @@ Only `app_port` should be exposed. Internal ports stay loopback-only.
 
 Some providers forward raw TCP but drop WebSocket Upgrade. The control layer probes the public endpoint at startup (using an active subscription token) and, if the upgrade fails, generates **VLESS TCP** client configs instead of VLESS-WS. `/api` exposes `client_endpoint` and `ws_upgrade`; `/api/friend/servers` exposes `vpn_server.client`. No server/port/API setting is changed by this fallback.
 
-## Managing the VPN core from the website
+## Cloud VPN lifecycle boundary
 
-Admin → **Monitoring → VPN Core trên VPS** shows sing-box / port-mux / watchdog state and the public endpoint, with Status, Health, Start, Stop and Restart buttons. The same actions are available as admin+CSRF APIs:
+Admin → **Monitoring → VPN Core** is read-only for a public endpoint. Production lifecycle management must be performed by the cloud provider or an external infrastructure control plane; this repository does not yet include a remote multi-server orchestration adapter.
 
-- `GET /api/admin/vpn/status`
-- `GET /api/admin/vpn/health`
-- `POST /api/admin/vpn/start`, `/stop`, `/restart`
-
-Only fixed allow-listed scripts are invoked, rate-limited and audit-logged. No SSH keys, firewall rules or network configuration are touched. `stop`/`restart` return immediately and run detached because they stop the control process itself; re-check status afterwards.
+The legacy local lifecycle endpoints are development-only. They return `404 dev_controls_disabled` for every public endpoint, even if the flag is set. Private/loopback development keeps existing lifecycle behavior unless `TIKTUNNEL_DEV_CONTROLS=0` is explicitly set; the production sample sets it to `0`. This gate applies to both the admin+CSRF health endpoint and start/stop/restart writes. When enabled, fixed allow-listed scripts affect only the current development VPS; no SSH keys, firewall rules or network configuration are touched.
 
 ## External client verification (required before acceptance)
 

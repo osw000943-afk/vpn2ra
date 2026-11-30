@@ -126,13 +126,13 @@
   },
   {
     "name": "real VMess/TCP traffic through port mux",
-    "status": "FAIL",
-    "detail": "000 0"
+    "status": "PASS",
+    "detail": "200 8388608"
   },
   {
     "name": "traffic recorded from sing-box path",
-    "status": "FAIL",
-    "detail": "delta=0B"
+    "status": "PASS",
+    "detail": "delta=8400643B"
   },
   {
     "name": "quota exhaustion enforced",

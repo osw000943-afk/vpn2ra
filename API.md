@@ -56,6 +56,10 @@ Auth: session cookie `tiktunnel_session` (HttpOnly) hoặc `Authorization: Beare
 | GET | `/api/admin/audit` | audit log |
 | GET | `/api/admin/destination-log?limit` | terminal/access log of user → destination IP:port, timestamp, transport; no URL/content/SNI |
 | GET | `/api/admin/stream` | SSE: server metrics, WS active connections and friend count every 2 s |
+| GET | `/api/admin/live-users?q&status&page&page_size&include_privileged` | admin only; heartbeat/session-derived Online/Idle/Offline/Unknown states, paginated; privileged row is an identity-free label only |
+| GET | `/api/admin/vpn/status` | admin; read-only cloud-core/process status and whether development lifecycle controls are enabled |
+| GET | `/api/admin/vpn/health` | admin; local script check only when development controls are enabled and endpoint is private; otherwise 404 |
+| POST | `/api/admin/vpn/:action` (`start`, `stop`, `restart`) | admin + CSRF; development/private endpoint only, otherwise 404; not a production cloud orchestration API |
 
 ## Friend
 
@@ -97,6 +101,14 @@ Auth: session cookie `tiktunnel_session` (HttpOnly) hoặc `Authorization: Beare
 | GET | `/api/monitor/server` | CPU, RAM, disk, process state |
 | GET | `/api/monitor/network` | interface counters + TCP connect probes; explicitly not client-side latency |
 | GET | `/api/monitor/performance` | stored metric history |
+
+## Network path diagnostics
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/network/path?target=<allowlisted-host>` | authenticated session | Server-side traceroute/tracepath plus TCP connect probes to destinations already configured by the operator; 6 requests/minute. No arbitrary target or shell command is accepted. |
+
+Path results are observed from the cloud server, not from the client device. Hops without TTL responses are reported as `no_response`, not packet loss. Friend sessions do not receive the default gateway or private hop IPs; admin sessions may see them. Destination TCP connect failures are not equivalent to ICMP packet loss; per-hop packet loss is unavailable.
 
 Errors use `{ok:false,error:<code>}` with 400/401/403/404/409/429. A `401 unauthorized` on a write is retried once by the web UI after refreshing the CSRF token from `/api/auth/me`. Account creation returns specific codes: `invalid_username`, `invalid_password`, `invalid_quota`, `invalid_expiry`, `username_taken`, `friend_limit_reached`. `GET /health` is public.
 

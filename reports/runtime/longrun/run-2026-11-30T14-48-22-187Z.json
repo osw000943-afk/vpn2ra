@@ -1,0 +1,17 @@
+{
+  "generated_at": "2026-11-30T14:48:20.624Z",
+  "duration_minutes": 1,
+  "idle_minutes": 0,
+  "public_endpoint": "127.0.0.1:80",
+  "samples": [],
+  "events": [
+    {
+      "at": "2026-11-30T14:48:22.185Z",
+      "kind": "FAIL",
+      "detail": "baseline probe failed"
+    }
+  ],
+  "limitations": [
+    "baseline VPN probe failed: curl: (97) Can't complete SOCKS5 connection to 127.0.0.1. (5)"
+  ]
+}

@@ -1,0 +1,2 @@
+ERROR [442069069 1ms] inbound/socks[socks]: process connection from 127.0.0.1:45444: expected socks version 5, got 3
+ERROR [1373925774 0ms] inbound/socks[socks]: process connection from 127.0.0.1:45452: expected socks version 5, got 3

@@ -45,6 +45,9 @@ let vmessCount = 0;
 let unknownCount = 0;
 let tlsCount = 0;
 let tlsRejected = 0;
+let rejected = 0;
+let vmessOpen = 0;
+const activeByUser = new Map();
 let lastReload = 0;
 let shuttingDown = false;
 const tlsSamples = [];
@@ -124,6 +127,22 @@ function pipe(client, decision, meta = {}) {
   const targetPort = kind === 'http' ? httpPort : vmessPort;
   if (kind === 'vmess' && userId) {
     logDestination(userId, decision.destination, meta.tls ? 'vmess-tls' : 'vmess-tcp');
+    // Real, in-process connection evidence. Traffic alone cannot prove that
+    // a tunnel exists; the health API needs the actual socket lifecycle.
+    vmessOpen++;
+    activeByUser.set(userId, (activeByUser.get(userId) || 0) + 1);
+    let closed = false;
+    const release = () => {
+      if (closed) return;
+      closed = true;
+      vmessOpen = Math.max(0, vmessOpen - 1);
+      const n = (activeByUser.get(userId) || 1) - 1;
+      if (n > 0) activeByUser.set(userId, n); else activeByUser.delete(userId);
+      writeStatus();
+    };
+    client.once('close', release);
+    client.once('error', release);
+    writeStatus();
   }
   let stats = null;
   if (userId && first && first.length > headerBytes) {
@@ -289,7 +308,7 @@ function startTls(client, head) {
 }
 
 const server = net.createServer({ pauseOnConnect: true, highWaterMark: SOCKET_HWM }, (client) => {
-  if (shuttingDown || connections >= MAX_CONNECTIONS) { client.destroy(); return; }
+  if (shuttingDown || connections >= MAX_CONNECTIONS) { rejected++; client.destroy(); return; }
   connections++;
   active++;
   const cleanup = () => {
@@ -329,7 +348,15 @@ const server = net.createServer({ pauseOnConnect: true, highWaterMark: SOCKET_HW
   client.on('readable', onReadable);
 });
 
+let listenRetries = 0;
 server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE' && listenRetries < 6 && !shuttingDown) {
+    listenRetries++;
+    process.stderr.write(`port-mux: ${e.message}; retry ${listenRetries}/6 in 5s\n`);
+    const retry = setTimeout(() => { if (!shuttingDown) server.listen(listenPort, listenHost, 511); }, 5000);
+    retry.unref();
+    return;
+  }
   process.stderr.write(`port-mux failed: ${e.message}\n`);
   process.exit(1);
 });
@@ -349,8 +376,9 @@ function statusSnapshot() {
       p95_handshake_ms: samples.length ? +samples.slice().sort((a, b) => a - b)[Math.floor(samples.length * 0.95)].toFixed(2) : 0,
       cert: tlsManager.status()
     } : { enabled: false },
-    connections: { active, total: connections, http: httpCount, vmess: vmessCount, unknown: unknownCount },
-    limits: { max_connections: MAX_CONNECTIONS, classify_timeout_ms: CLASSIFY_TIMEOUT, idle_timeout_ms: IDLE_TIMEOUT }
+    connections: { active, total: connections, http: httpCount, vmess: vmessCount,
+      vmess_open: vmessOpen, by_user: Object.fromEntries(activeByUser), unknown: unknownCount, rejected },
+    limits: { max_connections: MAX_CONNECTIONS, classify_timeout_ms: CLASSIFY_TIMEOUT, idle_timeout_ms: IDLE_TIMEOUT, keepalive_ms: KEEPALIVE_MS }
   };
 }
 

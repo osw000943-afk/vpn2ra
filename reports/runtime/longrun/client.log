@@ -1,0 +1,4 @@
+ERROR [2618317039 0ms] connection: open connection to 127.0.0.1:23950 using outbound/vmess[proxy]: dial tcp 127.0.0.1:80: connect: connection refused
+ERROR [1958090004 2ms] connection: open connection to www.google.com:443 using outbound/vmess[proxy]: dial tcp 127.0.0.1:80: connect: connection refused
+ERROR [4238187275 2ms] connection: open connection to www.google.com:443 using outbound/vmess[proxy]: dial tcp 127.0.0.1:23952: connect: connection refused
+ERROR [1304789364 0ms] connection: open connection to www.google.com:443 using outbound/vmess[proxy]: dial tcp 127.0.0.1:23952: connect: connection refused

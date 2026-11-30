@@ -514,8 +514,14 @@ function changeQuota(id, action, deltaBytes, quotaBytes, actor) {
   after = action === 'reduce' ? Math.max(1, Math.round(after)) : Math.max(0, Math.round(after));
   db.exec('BEGIN');
   try {
-    stmt('UPDATE users SET quota_bytes=?, exhausted=CASE WHEN ? > 0 THEN CASE WHEN ? >= ? THEN 1 ELSE 0 END ELSE 0 END WHERE id=?')
-      .run(after, after, u.used_upload + u.used_download, after, id);
+    // A quota top-up must restore service: the quota worker disables the
+    // account when it exhausts, so leaving enabled=0 makes the VPN stay dead
+    // even after the administrator adds data.
+    stmt(`UPDATE users SET quota_bytes=?,
+      exhausted=CASE WHEN ? > 0 THEN CASE WHEN ? >= ? THEN 1 ELSE 0 END ELSE 0 END,
+      enabled=CASE WHEN ? = 0 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) THEN 1 ELSE enabled END
+      WHERE id=?`)
+      .run(after, after, u.used_upload + u.used_download, after, after, now(), id);
     stmt('INSERT INTO quota_history (user_id, ts, action, delta_bytes, quota_before, quota_after, actor) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, now(), action, after - before, before, after, actor);
     audit(actor, 'quota_' + action, String(id), `delta=${after - before}`);
@@ -558,7 +564,9 @@ function revokeFriend(id, actor) {
 function setAllUsersUnlimited(actor = 'admin') {
   db.exec('BEGIN');
   try {
-    const n = stmt('UPDATE users SET quota_bytes=0, exhausted=0 WHERE revoked_at IS NULL').run().changes;
+    const n = stmt(`UPDATE users SET quota_bytes=0, exhausted=0,
+      enabled=CASE WHEN expires_at IS NULL OR expires_at > ? THEN 1 ELSE enabled END
+      WHERE revoked_at IS NULL`).run(now()).changes;
     audit(actor, 'all_quotas_unlimited', 'all', `users=${n}`);
     db.exec('COMMIT');
     return n;

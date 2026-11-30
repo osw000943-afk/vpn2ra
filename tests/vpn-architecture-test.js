@@ -79,17 +79,26 @@ async function main() {
   check('status reports endpoint privacy and source of truth',
     typeof status.data.public_endpoint?.private_host === 'boolean' &&
     typeof status.data.public_endpoint?.strict_public === 'boolean');
+  check('VPN status reports the effective development-controls state',
+    status.status === 200 && typeof status.data.dev_controls === 'boolean');
   const noCsrf = await api('/api/admin/vpn/start', { method: 'POST', cookie, body: {} });
   check('VPN action requires CSRF even for admin', noCsrf.status === 401, `http=${noCsrf.status}`);
   const badAction = await api('/api/admin/vpn/does-not-exist', { method: 'POST', cookie, csrf: s.csrf, body: {} });
   check('unknown VPN action is rejected (fixed allow-list)', badAction.status === 400);
+  const lifecycleEnabled = status.data.dev_controls === true && status.data.public_endpoint?.private_host === true;
   const health = await api('/api/admin/vpn/health', { cookie });
-  check('admin can run the read-only health check',
-    health.status === 200 && Array.isArray(health.data.checks) && health.data.checks.length >= 5,
-    `checks=${health.data.checks?.length ?? 0}`);
-  const start = await api('/api/admin/vpn/start', { method: 'POST', cookie, csrf: s.csrf, body: {} });
-  check('admin can start the VPN core through the allow-listed script',
-    start.status === 200 && start.data.ok === true && start.data.action === 'start');
+  if (lifecycleEnabled) {
+    check('development admin can run read-only health check',
+      health.status === 200 && Array.isArray(health.data.checks) && health.data.checks.length >= 5,
+      `checks=${health.data.checks?.length ?? 0}`);
+    const start = await api('/api/admin/vpn/start', { method: 'POST', cookie, csrf: s.csrf, body: {} });
+    check('development admin can start the VPN core through the allow-listed script',
+      start.status === 200 && start.data.ok === true && start.data.action === 'start');
+  } else {
+    check('production lifecycle health check is disabled', health.status === 404 && health.data.error === 'dev_controls_disabled');
+    const start = await api('/api/admin/vpn/start', { method: 'POST', cookie, csrf: s.csrf, body: {} });
+    check('production cannot start local VPN core from website', start.status === 404 && start.data.error === 'dev_controls_disabled');
+  }
 
   // --- 3. Keepalive / NAT survival ---
   const rt = envcfg.control;
@@ -169,10 +178,19 @@ async function main() {
 
   // --- 5. UI: website manages the core on the VPS ---
   const app = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');
-  check('admin monitoring shows the VPN Core card and lifecycle buttons',
+  const controlServer = fs.readFileSync(path.join(ROOT, 'control', 'server.js'), 'utf8');
+  check('admin monitoring keeps lifecycle controls in private development only',
     /VPN Core trên VPS/.test(app) && /data-vpn-action="start"/.test(app) &&
     /data-vpn-action="stop"/.test(app) && /data-vpn-action="restart"/.test(app) &&
-    /data-vpn-action="health"/.test(app));
+    /data-vpn-action="health"/.test(app) && /vpn\.dev_controls === true && vpn\.public_endpoint\?\.private_host/.test(app));
+  check('backend lifecycle APIs enforce the same private development gate',
+    /function vpnDevControlsEnabled\(\)[\s\S]{0,180}control\.dev_controls === true && isPrivateOrLocalHost/.test(controlServer) &&
+    /dev_controls_disabled/.test(controlServer));
+  check('friend path diagnostics redact private gateway and hop IPs',
+    /session\.role !== 'admin' && result\.ok/.test(controlServer) && /ip_redacted: true/.test(controlServer) &&
+    /hop\.ip_redacted/.test(app));
+  check('UI integrates quota meter, allowlisted path diagnostics and live users',
+    app.includes('usageMeterHtml(') && app.includes("api('/api/network/path'") && app.includes('/api/admin/live-users?'));
   check('UI warns when endpoint is loopback/LAN', /endpoint localhost\/LAN/.test(app));
   check('servers UI uses VPN server metadata for export', /vpn_server/.test(app.slice(app.indexOf('async function servers()'), app.indexOf('async function gaming()'))));
 

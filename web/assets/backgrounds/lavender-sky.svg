@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.7" y2="1"><stop offset="0" stop-color="#e8e6ff"/><stop offset=".42" stop-color="#dcd6ff"/><stop offset="1" stop-color="#cfe8ff"/></linearGradient>
+    <linearGradient id="cloud" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".92"/><stop offset="1" stop-color="#eeeaff" stop-opacity=".6"/></linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <circle cx="1180" cy="640" r="340" fill="url(#glow)"/>
+  <g fill="url(#cloud)">
+    <ellipse cx="420" cy="700" rx="320" ry="92"/><ellipse cx="650" cy="660" rx="190" ry="68"/><ellipse cx="220" cy="670" rx="150" ry="56"/>
+    <ellipse cx="1180" cy="230" rx="240" ry="62"/><ellipse cx="1360" cy="210" rx="150" ry="48"/>
+  </g>
+  <g fill="#fff" opacity=".55"><circle cx="240" cy="240" r="5"/><circle cx="360" cy="330" r="3"/><circle cx="1320" cy="420" r="5"/><circle cx="980" cy="330" r="3"/><circle cx="760" cy="190" r="4"/></g>
+</svg>

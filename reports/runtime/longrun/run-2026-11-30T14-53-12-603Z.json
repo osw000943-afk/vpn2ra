@@ -1,0 +1,17 @@
+{
+  "generated_at": "2026-11-30T14:53:11.034Z",
+  "duration_minutes": 1,
+  "idle_minutes": 0,
+  "public_endpoint": "127.0.0.1:23952",
+  "samples": [],
+  "events": [
+    {
+      "at": "2026-11-30T14:53:12.600Z",
+      "kind": "FAIL",
+      "detail": "baseline probe failed"
+    }
+  ],
+  "limitations": [
+    "baseline VPN probe failed: curl: (97) Can't complete SOCKS5 connection to www.google.com. (5)"
+  ]
+}

@@ -1,4 +1,6 @@
 node_modules/
+.agents/skills/
+.taste-skill/
 bin/sing-box
 config/secrets.env
 config/sing-box.json

@@ -1,0 +1,186 @@
+{
+  "generated_at": "2026-11-30T15:16:28.862Z",
+  "public_endpoint": "127.0.0.1:23952",
+  "sustained_seconds": 12,
+  "idle_seconds": 25,
+  "steps": [
+    {
+      "at": "2026-11-30T15:16:31.829Z",
+      "name": "connect",
+      "probe": {
+        "ok": true,
+        "http": "204",
+        "seconds": 0.055343,
+        "error": ""
+      },
+      "health": {
+        "state": "NO_TRAFFIC",
+        "cause": "tunnel_quiet",
+        "signals": {
+          "process": true,
+          "tcp": true,
+          "dns": true,
+          "transport": true,
+          "tunnel": true,
+          "traffic": true
+        },
+        "dns": true,
+        "last_traffic_at": "2026-11-30T15:16:00.324Z"
+      },
+      "mux": {
+        "open": 1,
+        "by_user": {
+          "1": 1
+        },
+        "rejected": 0
+      }
+    },
+    {
+      "at": "2026-11-30T15:16:44.129Z",
+      "name": "sustained_traffic",
+      "samples": 6,
+      "ok": 6,
+      "health": {
+        "state": "ONLINE",
+        "cause": null,
+        "signals": {
+          "process": true,
+          "tcp": true,
+          "dns": true,
+          "transport": true,
+          "tunnel": true,
+          "traffic": true
+        },
+        "dns": true,
+        "last_traffic_at": "2026-11-30T15:16:42.120Z"
+      },
+      "mux": {
+        "open": 1,
+        "by_user": {
+          "1": 1
+        },
+        "rejected": 0
+      }
+    },
+    {
+      "at": "2026-11-30T15:17:09.136Z",
+      "name": "idle",
+      "seconds": 25,
+      "health": {
+        "state": "CONNECTING",
+        "cause": null,
+        "signals": {
+          "process": true,
+          "tcp": true,
+          "dns": true,
+          "transport": false,
+          "tunnel": false,
+          "traffic": true
+        },
+        "dns": true,
+        "last_traffic_at": "2026-11-30T15:16:42.120Z"
+      },
+      "mux": {
+        "open": 0,
+        "by_user": {},
+        "rejected": 0
+      }
+    },
+    {
+      "at": "2026-11-30T15:17:09.190Z",
+      "name": "resume_after_idle",
+      "probe": {
+        "ok": true,
+        "http": "204",
+        "seconds": 0.033939,
+        "error": ""
+      },
+      "health": {
+        "state": "CONNECTING",
+        "cause": null,
+        "signals": {
+          "process": true,
+          "tcp": true,
+          "dns": true,
+          "transport": false,
+          "tunnel": false,
+          "traffic": true
+        },
+        "dns": true,
+        "last_traffic_at": "2026-11-30T15:17:09.179Z"
+      },
+      "mux": {
+        "open": 0,
+        "by_user": {},
+        "rejected": 0
+      }
+    },
+    {
+      "at": "2026-11-30T15:17:11.212Z",
+      "name": "client_disconnect",
+      "health": {
+        "state": "CONNECTING",
+        "cause": null,
+        "signals": {
+          "process": true,
+          "tcp": true,
+          "dns": true,
+          "transport": false,
+          "tunnel": false,
+          "traffic": true
+        },
+        "dns": true,
+        "last_traffic_at": "2026-11-30T15:17:09.179Z"
+      },
+      "mux": {
+        "open": 0,
+        "by_user": {},
+        "rejected": 0
+      },
+      "direct_probe": {
+        "ok": false,
+        "http": "000",
+        "seconds": 0.00016,
+        "error": "curl: (7) Failed to connect to 127.0.0.1 port 18888 after 0 ms: Couldn't connect to server"
+      }
+    },
+    {
+      "at": "2026-11-30T15:17:14.143Z",
+      "name": "client_reconnect",
+      "probe": {
+        "ok": true,
+        "http": "204",
+        "seconds": 0.054664,
+        "error": ""
+      },
+      "health": {
+        "state": "ONLINE",
+        "cause": null,
+        "signals": {
+          "process": true,
+          "tcp": true,
+          "dns": true,
+          "transport": true,
+          "tunnel": true,
+          "traffic": true
+        },
+        "dns": true,
+        "last_traffic_at": "2026-11-30T15:17:09.179Z"
+      },
+      "mux": {
+        "open": 1,
+        "by_user": {
+          "1": 1
+        },
+        "rejected": 0
+      }
+    },
+    {
+      "at": "2026-11-30T15:17:14.145Z",
+      "name": "result",
+      "passed": true
+    }
+  ],
+  "limitations": [],
+  "passed": true
+}

@@ -24,22 +24,36 @@ recent_restarts() {
 }
 record_restart() {
   local f="$ROOT/logs/watchdog-$1.restarts"
-  date +%s >> "$f"
+  local now; now="$(date +%s)"
+  echo "$now" >> "$f"
   tail -n 50 "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  # Cooldown is recorded, not slept through: API and mux checks keep running.
+  local n secs; n="$(recent_restarts "$1")"
+  secs=$((20 * (1 << (n < 5 ? n : 4))))
+  [ "$secs" -gt 300 ] && secs=300
+  echo "$((now + secs))" > "$ROOT/logs/watchdog-$1.cooldown"
 }
 can_restart() {
-  local n; n="$(recent_restarts "$1")"
-  [ "$n" -lt "$MAX_RESTARTS" ]
+  local n until; n="$(recent_restarts "$1")"
+  [ "$n" -lt "$MAX_RESTARTS" ] || return 1
+  until="$(cat "$ROOT/logs/watchdog-$1.cooldown" 2>/dev/null || echo 0)"
+  [ "$(date +%s)" -ge "$until" ]
 }
-backoff() {
-  local n; n="$(recent_restarts "$1")"
-  local secs=$((20 * (1 << (n < 5 ? n : 4))))
-  [ "$secs" -gt 300 ] && secs=300
-  sleep "$secs"
+log_restart() {
+  local pid rss
+  pid="$(read_pid "$API_PID" || true)"
+  rss="$([ -n "$pid" ] && awk '/VmRSS/{print $2}' "/proc/$pid/status" 2>/dev/null || echo 0)"
+  printf '[%s] watchdog: restart component=%s cause=%s api_rss_kb=%s conntrack=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$rss" \
+    "$(cat /proc/sys/net/nf_conntrack_count 2>/dev/null || echo unknown)" >> "$ROOT/logs/watchdog.log"
 }
 
 restart_singbox_only() {
   local p
+  # Render and validate BEFORE killing the running core: a broken config must
+  # not leave the host without any VPN process.
+  node "$ROOT/server/render-control-config.js" >/dev/null 2>&1 || return 1
+  "$ROOT/bin/sing-box" check -c "$ROOT/config/sing-box.json" >/dev/null 2>&1 || return 1
   p="$(read_pid "$SB_PID" || true)"
   if [ -n "$p" ]; then
     kill "$p" 2>/dev/null || true
@@ -48,7 +62,6 @@ restart_singbox_only() {
   fi
   rm -f "$SB_PID"
   for x in $(sb_pids); do kill "$x" 2>/dev/null || true; done
-  "$ROOT/bin/sing-box" check -c "$ROOT/config/sing-box.json" >/dev/null 2>&1 || return 1
   setsid nohup "$ROOT/bin/sing-box" run -c "$ROOT/config/sing-box.json" \
     >> "$ROOT/logs/sing-box-stdout.log" 2>&1 < /dev/null &
   echo $! > "$SB_PID"
@@ -104,7 +117,7 @@ while true; do
     printf '[%s] watchdog: sing-box down (%s checks)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$SB_FAIL" >> "$ROOT/logs/watchdog.log"
     if can_restart singbox; then
       record_restart singbox
-      backoff singbox
+      log_restart singbox "process_or_port_down"
       if restart_singbox_only; then
         printf '[%s] watchdog: sing-box recovered\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
       fi
@@ -118,9 +131,16 @@ while true; do
     printf '[%s] watchdog: api down (%s checks)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$API_FAIL" >> "$ROOT/logs/watchdog.log"
     if can_restart api; then
       record_restart api
-      backoff api
+      log_restart api "health_check_failed"
+      for x in $(api_pids); do kill "$x" 2>/dev/null || true; done
       setsid nohup node "$ROOT/control/server.js" >> "$ROOT/logs/api.log" 2>&1 < /dev/null &
       echo $! > "$API_PID"
+      ok=0
+      for _ in $(seq 1 40); do
+        curl -fsS -m 1 "http://127.0.0.1:${APORT}/health" >/dev/null 2>&1 && { ok=1; break; }
+        sleep 0.25
+      done
+      [ "$ok" -eq 1 ] || printf '[%s] watchdog: api restart failed health check\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
     else
       printf '[%s] watchdog: restart budget exhausted for api; manual action required\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
     fi
@@ -131,10 +151,11 @@ while true; do
     printf '[%s] watchdog: port-mux down\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
     if can_restart mux; then
       record_restart mux
-      backoff mux
+      log_restart mux "process_or_port_down"
       for x in $(mux_pids); do kill "$x" 2>/dev/null || true; done
       setsid nohup node "$ROOT/control/port-mux.js" >> "$ROOT/logs/port-mux.log" 2>&1 < /dev/null &
       echo $! > "$MUX_PID"
+      wait_port "$MPORT" 40 || printf '[%s] watchdog: port-mux restart failed to bind\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
     else
       printf '[%s] watchdog: restart budget exhausted for mux; manual action required\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$ROOT/logs/watchdog.log"
     fi

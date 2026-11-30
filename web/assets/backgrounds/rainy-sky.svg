@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4c5b76"/><stop offset=".45" stop-color="#697c98"/><stop offset="1" stop-color="#9fb4c9"/></linearGradient>
+    <linearGradient id="cloud" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c8d5e3"/><stop offset="1" stop-color="#8296ac"/></linearGradient>
+    <linearGradient id="rain" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#e6f2ff" stop-opacity=".7"/><stop offset="1" stop-color="#bcd8f0" stop-opacity=".1"/></linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <g fill="url(#cloud)">
+    <ellipse cx="330" cy="220" rx="300" ry="92"/><ellipse cx="560" cy="190" rx="200" ry="72"/>
+    <ellipse cx="1100" cy="260" rx="320" ry="98"/><ellipse cx="1360" cy="230" rx="190" ry="64"/>
+  </g>
+  <g stroke="url(#rain)" stroke-width="3" stroke-linecap="round" opacity=".7">
+    <path d="M200 320l-24 120M340 300l-24 150M500 360l-24 130M700 300l-24 150M860 340l-24 140M1020 310l-24 150M1180 350l-24 130M1340 300l-24 150M1480 360l-24 120"/>
+  </g>
+  <g stroke="#dcecff" stroke-width="2" stroke-linecap="round" opacity=".45">
+    <path d="M270 460l-20 90M430 500l-20 100M620 470l-20 96M790 520l-20 90M960 480l-20 100M1130 520l-20 88M1300 470l-20 96M1440 520l-20 90"/>
+  </g>
+  <g fill="#ffffff" opacity=".1"><ellipse cx="800" cy="760" rx="700" ry="160"/></g>
+</svg>

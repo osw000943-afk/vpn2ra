@@ -84,6 +84,16 @@ const cfg = {
 
 const out = path.join(cdb.ROOT, 'config', 'sing-box.json');
 fs.mkdirSync(path.dirname(out), { recursive: true });
-fs.writeFileSync(out, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
-fs.chmodSync(out, 0o600);
-process.stdout.write(`rendered ${users.length} VPN user(s) in ${mode} mode -> ${out}\n`);
+const rendered = JSON.stringify(cfg, null, 2) + '\n';
+let changed = true;
+try { changed = fs.readFileSync(out, 'utf8') !== rendered; } catch {}
+// Keep the file (and its mtime) untouched when nothing changed. apply-control
+// uses that signal to avoid restarting sing-box — and killing every tunnel —
+// for a no-op quota or account update.
+if (changed) {
+  const tmp = out + '.tmp';
+  fs.writeFileSync(tmp, rendered, { mode: 0o600 });
+  fs.renameSync(tmp, out);
+  fs.chmodSync(out, 0o600);
+}
+process.stdout.write(`rendered ${users.length} VPN user(s) in ${mode} mode${changed ? '' : ' (unchanged)'} -> ${out}\n`);

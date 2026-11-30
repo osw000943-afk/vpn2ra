@@ -2,12 +2,12 @@
 
 ## Định hướng
 
-Premium network dashboard: dark-first, có light mode, minimal, không lạm dụng gradient/animation, mobile-first, tối ưu Safari iOS. Dữ liệu thật và dữ liệu chưa xác minh luôn được phân biệt bằng nhãn.
+Dreamy Soft 3D Cloud Control Center: light-first, có dark/night mode, dùng pastel pink, lavender, sky, mint và warm accents trên nền trung tính. Bề mặt có chiều sâu nhẹ; text/action giữ contrast độc lập với background art. Chuyển động được giới hạn, tắt theo `prefers-reduced-motion`. Dữ liệu thật, server-side observation và dữ liệu chưa xác minh có nhãn riêng.
 
 ## 1. Cấu trúc
 
-**Admin (8 tab):** Overview · Users · Quota · Devices · Monitoring · Network · Security · Settings.
-**Friend (6 tab):** Overview · Data Usage · Network Test · Devices · Shadowrocket · Settings.
+**Admin:** Overview · Live Users · Users · Quota · Devices · Monitoring · Network · Network Map · Traffic Analytics · Security · Settings.
+**Friend:** Overview · Data Usage · Network Test · Devices · Shadowrocket · Settings · Network Map.
 
 Mỗi tab là một builder async; khi chuyển tab: chạy cleanup (clear interval/abort test) → skeleton → fetch → render → bind event → error state nếu lỗi. Không render toàn bộ page lại khi chỉ đổi tab.
 
@@ -17,10 +17,14 @@ Mỗi tab là một builder async; khi chuyển tab: chạy cleanup (clear inter
 - Chống treo loading: timeout API 9s (boot 8s), timeout builder 12s, nút Thử lại ở error state và boot, boot-guard thay spinner sau 10s nếu script lỗi.
 - Tab bar: ngang, cuộn được trên iPhone, active state rõ.
 - Card/stat: border + shadow nhẹ, spacing nhất quán; `tabular-nums` cho số liệu.
-- Thanh quota: fill đổi màu theo ngưỡng 75%/90%; live speed cập nhật qua SSE mỗi 1s với biểu đồ tín hiệu tốc độ, fallback poll 2s.
-- **Gauge tốc độ**: SVG arc 251.3px + kim xoay -90°→+90°, số Mbps trung tâm, cập nhật theo từng chunk; paths màu theo ngưỡng.
+- Meter quota dạng vòng tròn: màu theo phần còn lại (>50% mint, 30–50% sky, 10–30% orange, <10% red); unknown không vẽ thành số 0. Quota logic và bộ đếm backend không thay đổi.
+- Tám background SVG riêng: Pure White, Dreamy Pink, Lavender Sky, Sunrise, Sunset, Starry Night, Sunny Sky, Rainy Sky. Manual, Auto theo giờ địa phương, System theo color scheme; thời tiết chỉ khi người dùng bật và cấp vị trí, có cache/fallback.
+- Live speed cập nhật qua SSE mỗi 1s với biểu đồ tín hiệu, fallback poll 2s; speed test độc lập và không dùng thay realtime throughput.
+- **Gauge tốc độ**: SVG dual arc 240°, Download và Upload có màu riêng, số Mbps trung tâm, cập nhật theo từng chunk; peak/average không trộn với realtime.
 - Network Test: mode toggle (VPN mặc định), 6 ô chỉ số, biểu đồ đường down/up, START/STOP/TEST AGAIN, modal cảnh báo ~5 MB.
 - Devices: bảng trạng thái Active/Idle/Offline/Unknown, rename qua modal, empty state giải thích nguồn dữ liệu.
+- Live Users: admin-only API, phân trang/tìm kiếm/lọc, polling 15s; privileged identity là nhãn ẩn danh. Online dựa trên traffic/heartbeat, Idle trên session đang mở.
+- Network Path: server-side traceroute trên target allowlist; sơ đồ/danh sách dùng hop thật, không dựng topology nếu thiếu telemetry. Friend không thấy gateway hoặc IP hop riêng; hop không trả TTL không bị gọi là packet loss.
 - Shadowrocket: badge "Sẵn sàng/Chưa sẵn sàng", nút one-tap + node + fallback copy/URL/file, details chứa URI thật.
 - Loading skeleton, empty state, error state, toast, modal xác nhận, disabled button state, transition ngắn.
 
@@ -35,6 +39,8 @@ Mỗi tab là một builder async; khi chuyển tab: chạy cleanup (clear inter
 | `—` | Chưa có dữ liệu, không hiển thị số 0 giả |
 
 Không có mock data, không có demo chart: mọi biểu đồ/đếm đều từ API thật.
+
+Network Path dùng điểm đo ở cloud server, không đại diện cho tuyến mạng client. Latency/loss đích là TCP connect probes; packet loss theo từng hop không được cung cấp. Trạng thái no-response không bị kết luận là nghẽn.
 
 ## 4. Responsive / iOS Safari
 
@@ -53,5 +59,5 @@ Không có mock data, không có demo chart: mọi biểu đồ/đếm đều t�
 ## 6. Hạn chế UI
 
 - Chart.js vẫn tải từ CDN (`cdn.jsdelivr.net`); nếu môi trường chặn CDN, biểu đồ không hiển thị nhưng số liệu vẫn hiển thị.
-- Chưa kiểm thử trên iPhone Safari thật (không có thiết bị); đã thiết kế theo ràng buộc gesture/custom-scheme đã xác nhận từ tài liệu.
-- Light mode được sinh bởi CSS variables, chưa có automated contrast audit.
+- Chưa có Chromium trong container nên chưa chạy được screenshot/performance gate đa viewport; chưa kiểm thử trên iPhone Safari hoặc cloud server thật.
+- Chưa có automated contrast audit. Không xác nhận remote multi-server orchestration; production lifecycle API bị khóa với public endpoint.

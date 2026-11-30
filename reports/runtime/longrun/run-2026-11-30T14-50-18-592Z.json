@@ -1,0 +1,101 @@
+{
+  "generated_at": "2026-11-30T14:49:16.697Z",
+  "duration_minutes": 1,
+  "idle_minutes": 0,
+  "public_endpoint": "127.0.0.1:23952",
+  "samples": [
+    {
+      "at": "2026-11-30T14:49:18.327Z",
+      "ok": true,
+      "http": "204",
+      "bytes": 0,
+      "seconds": 0.028943,
+      "error": "",
+      "api_rss_kb": 55576,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0
+    },
+    {
+      "at": "2026-11-30T14:49:28.371Z",
+      "ok": true,
+      "http": "204",
+      "bytes": 0,
+      "seconds": 0.030132,
+      "error": "",
+      "api_rss_kb": 55588,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0
+    },
+    {
+      "at": "2026-11-30T14:49:38.411Z",
+      "ok": true,
+      "http": "204",
+      "bytes": 0,
+      "seconds": 0.028051,
+      "error": "",
+      "api_rss_kb": 55596,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0
+    },
+    {
+      "at": "2026-11-30T14:49:48.466Z",
+      "ok": true,
+      "http": "204",
+      "bytes": 0,
+      "seconds": 0.040736,
+      "error": "",
+      "api_rss_kb": 55612,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0
+    },
+    {
+      "at": "2026-11-30T14:49:58.506Z",
+      "ok": true,
+      "http": "204",
+      "bytes": 0,
+      "seconds": 0.028022,
+      "error": "",
+      "api_rss_kb": 55628,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0
+    },
+    {
+      "at": "2026-11-30T14:50:08.547Z",
+      "ok": true,
+      "http": "204",
+      "bytes": 0,
+      "seconds": 0.027649,
+      "error": "",
+      "api_rss_kb": 55636,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-11-30T14:49:18.287Z",
+      "kind": "INFO",
+      "detail": "baseline ok http=204 latency=0.029582s"
+    },
+    {
+      "at": "2026-11-30T14:50:18.590Z",
+      "kind": "PASS",
+      "detail": "soak finished: 6 samples, failures=0"
+    }
+  ],
+  "limitations": [],
+  "final_probe": {
+    "ok": true,
+    "http": "204",
+    "bytes": 0,
+    "seconds": 0.027795,
+    "error": ""
+  },
+  "passed": true
+}

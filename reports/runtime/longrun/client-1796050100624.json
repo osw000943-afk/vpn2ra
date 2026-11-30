@@ -1,0 +1,29 @@
+{
+  "log": {
+    "level": "warn",
+    "output": "/workspaces/vpn2ra/reports/runtime/longrun/client.log"
+  },
+  "inbounds": [
+    {
+      "type": "socks",
+      "tag": "socks-in",
+      "listen": "127.0.0.1",
+      "listen_port": 11191
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vmess",
+      "tag": "proxy",
+      "server": "127.0.0.1",
+      "server_port": 80,
+      "uuid": "83bf763a-aae4-4fab-9217-bfc837241435",
+      "security": "auto",
+      "alter_id": 0
+    }
+  ],
+  "route": {
+    "rules": [],
+    "final": "proxy"
+  }
+}

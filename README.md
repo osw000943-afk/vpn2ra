@@ -42,8 +42,10 @@ Startup command và port layout xem `DEPLOYMENT.md`; ghi chú cũ về Cloudcode
 ## Tính năng chính
 
 - **Notifications:** bell trên header với badge chưa đọc, dropdown và "Đã đọc tất cả" (sự kiện quota/password/device/account).
-- **Admin:** Overview, User Management, Quota, Device Activity, Server Monitoring, Network Performance, Security Events, Settings.
-- **Friend:** Overview (GB + tốc độ live), Data Usage, Network Test (gauge + ping/jitter/loss/down/up), Active Devices, Shadowrocket import, Account Settings.
+- **Admin:** Overview, Live Users, User Management, Quota, Device Activity, Server Monitoring, Network Map, Network Performance, Security Events, Settings.
+- **Friend:** Overview (GB + tốc độ live), Data Usage, Network Test (gauge + ping/jitter/loss/down/up), Network Map, Active Devices, Shadowrocket import, Account Settings.
+- **Control Center UI:** có 8 background SVG với chế độ manual/auto/system; quota meter vòng tròn lấy từ quota thật; Network Path dùng destination allowlist và traceroute phía server; Live Users là admin-only, dựa trên VPN session/traffic chứ không dựa vào lần đăng nhập gần nhất.
+- **Cloud lifecycle:** endpoint public chỉ đọc trạng thái core. Website không start/stop VPN core trên production; dự án chưa có adapter điều phối nhiều cloud server. Lifecycle scripts/API chỉ còn cho endpoint private trong development.
 - **Shadowrocket:** VLESS-over-WSS (`type=ws`, `security=tls`) khi có cert hợp lệ, hoặc VLESS TCP rõ ràng khi TLS tắt; `GET /api/friend/import` xác thực session + quota + sing-box, trả `shadowrocket://add/<vless-uri>` và `sub://<base64(sub-url)>#remark`; copy/file/subscription làm fallback. Giữ bước xác nhận trong app.
 - **Khớp cài đặt:** trong tab Servers, xuất cùng một server sang Shadowrocket hoặc V2BOX bằng module `config-export/` (serializer độc lập, dùng chung dữ liệu server, không API mới). Hỗ trợ VLESS/VMess/Trojan/Shadowsocks, TCP/WS, TLS theo nguồn; từ chối host research API24 và các trường không tương thích thay vì xuất sai. Deep link đã xác minh: `shadowrocket://add/…`, `v2box://install-config?url=…`. QR không triển khai vì dự án không có thư viện tạo QR — UI báo rõ.
 - **Network Diagnostics:** 10 hạng mục thật theo transport hiện tại, không còn giả định reverse proxy của bên thứ ba; TLS được kiểm tra với xác thực chứng chỉ.

@@ -25,6 +25,7 @@ const { certificateInfo } = require('./tls');
 const { wsUpgradeProbe } = require('./ws-probe');
 const sniConfig = require('./sni-config');
 const connectionState = require('./connection-state');
+const networkPath = require('./network-path');
 const { probeWsDomain } = require('./ws-domain-diagnostics');
 const { ROOT } = cdb;
 let packageVersion = '0.0.0';
@@ -94,9 +95,15 @@ function cookieMap(req) {
   return out;
 }
 function clientIp(req) {
-  const trusted = envcfg.control.trust_client_ip_header === true
-    ? String(req.headers['x-tiktunnel-client-ip'] || '') : '';
-  return trusted || String(req.ip || '');
+  const direct = String(req.ip || '');
+  const forwarded = String(req.headers['x-tiktunnel-client-ip'] || '');
+  // The port-mux forwards this header from loopback. Only trust it there:
+  // an external client must not be able to choose its own rate-limit bucket.
+  const fromMux = /^(127\.|::1$|::ffff:127\.)/.test(direct);
+  if (fromMux && (envcfg.control.trust_client_ip_header === true || net.isIP(forwarded))) {
+    if (net.isIP(forwarded)) return forwarded;
+  }
+  return direct;
 }
 function bearerToken(req) {
   const h = req.headers.authorization || '';
@@ -365,7 +372,7 @@ function connectionConfigResponse(userId, ep, overrides) {
   };
 }
 
-let internetState = { ok: null, checked_at: 0, reason: 'unprobed' };
+let internetState = { ok: null, checked_at: 0, reason: 'unprobed', dns_ok: null, dns_checked_at: 0 };
 function probeTcp(host, port, timeoutMs) {
   return new Promise((resolve) => {
     let done = false;
@@ -386,21 +393,53 @@ async function refreshInternetState() {
   const targets = (control.probe_endpoints || []).map((s) => String(s).split(':')).filter((p) => p.length >= 2);
   const checks = await Promise.all(targets.slice(0, 3).map(async ([host, port]) =>
     probeTcp(host, Number(port), 2500)));
+  const dnsHost = String(control.tiktok_probe_host || 'tiktokv.com');
+  let dnsOk = null;
+  try {
+    await Promise.race([
+      dns.promises.lookup(dnsHost).then(() => { dnsOk = true; }, () => { dnsOk = false; }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('dns_timeout')), 2500))
+    ]);
+  } catch { dnsOk = false; }
   internetState = {
     ok: checks.length ? checks.some((c) => c.ok) : null,
     checked_at: Date.now(),
-    reason: checks.length ? (checks.some((c) => c.ok) ? 'reachable' : checks[0].reason) : 'no_probe_endpoints'
+    reason: checks.length ? (checks.some((c) => c.ok) ? 'reachable' : checks[0].reason) : 'no_probe_endpoints',
+    // TCP reachability and DNS are separate signals; a TCP-only probe must
+    // never be used to claim that name resolution works.
+    dns_ok: dnsOk,
+    dns_checked_at: Date.now(),
+    dns_host: dnsHost
   };
   return internetState;
 }
+function muxUserOpen(userId) {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(ROOT, 'logs', 'mux-status.json'), 'utf8'));
+    return Number(s?.connections?.by_user?.[String(userId)] || 0) > 0;
+  } catch { return false; }
+}
 function verifiedConnectionState(user) {
   const stats = liveStats(user);
+  const muxOpen = muxUserOpen(user.id);
+  const err = userLastError.get(user.id);
+  const recentError = err && Date.now() - err.at < 60000 ? err.reason : '';
   return connectionState.derive({
     desired: accountReady(user) === true,
-    wsOpen: stats.tunnel_open === true,
+    // Only an actual live socket counts: an WS pair or an authenticated VMess
+    // connection tracked by port-mux. Recent traffic alone is NOT connection
+    // evidence and must not produce ONLINE.
+    wsOpen: stats.tunnel_open === true || muxOpen === true,
+    connection_evidence: muxOpen ? 'port_mux_socket' : (stats.tunnel_open ? 'ws_pair' : null),
     bytesObserved: stats.used_bytes !== null && Number(stats.used_bytes) > 0,
     lastTrafficAt: stats.last_traffic_at ? Date.parse(stats.last_traffic_at) : 0,
     internetReachable: internetState.ok,
+    dnsFailure: internetState.dns_ok === false,
+    serverReady: processAlive(readPid('sing-box')) && processAlive(readPid('port-mux')),
+    lastError: recentError,
+    authFailure: /auth|unauthorized|unauth|authentication/i.test(recentError),
+    attempts: userLastError.has(user.id) ? 1 : 0,
+    checkedSignalAt: internetState.checked_at,
     freshMs: 10000,
     staleMs: 60000
   });
@@ -845,6 +884,27 @@ app.get('/shared/:file', (req, reply) => {
   return reply.header('Cache-Control', 'no-store, max-age=0')
     .type('application/javascript; charset=utf-8').send(body);
 });
+// Organized static asset tree. Only allow-listed folders and safe filenames
+// are served; no directory listing, no path traversal.
+const ASSET_FOLDERS = new Set(['backgrounds', 'illustrations', 'status', 'branding']);
+const ASSET_TYPES = {
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg'
+};
+app.get('/assets/:folder/:file', (req, reply) => {
+  if (!control.webEnabled) return reply.code(404).send({ ok: false, error: 'web_disabled' });
+  const folder = String(req.params.folder || '');
+  const file = String(req.params.file || '');
+  if (!ASSET_FOLDERS.has(folder) || !/^[a-z0-9][a-z0-9-]{0,63}\.(svg|png|webp|jpg)$/.test(file)) {
+    return reply.code(404).send({ ok: false, error: 'not_found' });
+  }
+  const type = ASSET_TYPES[path.extname(file)];
+  let body;
+  try { body = fs.readFileSync(path.join(ROOT, 'web', 'assets', folder, file)); }
+  catch { return reply.code(404).send({ ok: false, error: 'not_found' }); }
+  return reply.header('Cache-Control', 'public, max-age=86400')
+    .header('X-Content-Type-Options', 'nosniff').type(type).send(body);
+});
+
 app.get('/health', async () => ({
   ok: true,
   service: 'tiktunnel-control',
@@ -856,7 +916,7 @@ app.get('/health', async () => ({
   web_enabled: control.webEnabled,
   tcp_fast_open: { server: tfoStatus.server, client: tfoStatus.client, mode: tfoStatus.mode, fallback: tfoStatus.fallback },
   db_ok: (() => { try { return String(cdb.db.prepare('PRAGMA quick_check').get()?.quick_check || '').toLowerCase() === 'ok'; } catch { return false; } })(),
-  sing_box: processAlive(readPid('sing-box.pid')),
+  sing_box: processAlive(readPid('sing-box')),
   uptime_s: Math.floor((Date.now() - startedAt) / 1000)
 }));
 
@@ -1124,7 +1184,7 @@ app.get('/api/admin/overview', async (req, reply) => {
     ok: true,
     mode: control.publicTransport,
     public_endpoint: publicEndpointString(),
-    server: { sing_box: processAlive(readPid('sing-box.pid')), api: processAlive(process.pid), ...st },
+    server: { sing_box: processAlive(readPid('sing-box')), api: processAlive(process.pid), ...st },
     accounts: { friends: cdb.friendCount(), max_friends: envcfg.maxUsers, admin: cdb.adminExists() },
     vpn_users: cdb.activeVpnUsers().length,
     notifications: cdb.db.prepare('SELECT detail FROM audit_logs WHERE action=? ORDER BY id DESC LIMIT 5').all('quota_exhausted').map((x) => x.detail)
@@ -1186,6 +1246,7 @@ app.post('/api/admin/users/quota/unlimited-all', async (req, reply) => {
   const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
   if (req.body?.confirm !== true) return reply.code(400).send({ ok: false, error: 'confirmation_required' });
   const affected = cdb.setAllUsersUnlimited('admin');
+  await applyConfig().catch(() => {});
   for (const u of cdb.listUsers().filter((x) => !x.revoked_at)) {
     cdb.notify({ userId: u.id, role: 'friend', type: 'quota', title: 'Quota không giới hạn',
       body: 'Hạn mức dữ liệu tài khoản đã được đặt lại thành không giới hạn.' });
@@ -1254,6 +1315,8 @@ app.post('/api/admin/users/:id/quota', async (req, reply) => {
   const delta = Math.round(gb * 1e9);
   const u = cdb.changeQuota(Number(req.params.id), action, delta, delta, 'admin');
   if (!u) return reply.code(404).send({ ok: false, error: 'not_found' });
+  // Restoring an exhausted account must also restore its UUID in the VPN core.
+  await applyConfig().catch(() => {});
   cdb.notify({ userId: u.id, role: 'friend', type: 'quota', title: 'Quota đã được cập nhật',
     body: `Hạn mức mới: ${u.quota_bytes === 0 ? 'không giới hạn' : (u.quota_bytes / 1e9).toFixed(2) + ' GB'}` });
   return reply.send({ ok: true, user: publicUser(u) });
@@ -1560,6 +1623,7 @@ app.get('/api/friend/usage/summary', async (req, reply) => {
   const u = cdb.getUser(a.user.id) || a.user;
   return reply.header('Cache-Control', 'no-store').send({
     ok: true,
+    sampled_at: new Date().toISOString(),
     scope: 'server-observed VPN interface bytes; not a carrier bill',
     quota_bytes: u.quota_bytes,
     used_upload: u.used_upload,
@@ -1790,7 +1854,7 @@ app.get('/api/vpn/config', async (req, reply) => {
   return reply.send({
     ok: true,
     ready: usable,
-    server_ready: processAlive(readPid('sing-box.pid')),
+    server_ready: processAlive(readPid('sing-box')),
     account_ready: ready,
     config_ready: !!rawUri,
     uri,
@@ -1818,13 +1882,17 @@ app.get('/api/vpn/status', async (req, reply) => {
   if (!u) return reply.code(404).send({ ok: false, error: 'not_found' });
   const stats = liveStats(u);
   const sub = cdb.getSubscription(u.id);
+  const health = verifiedConnectionState(u);
   return reply.send({
     ok: true,
-    server_ready: processAlive(readPid('sing-box.pid')),
+    server_ready: processAlive(readPid('sing-box')),
     account_ready: accountReady(u),
     config_ready: !!(vmessUri(u) && sub),
     tunnel_active: stats.active,
-    connection_state: verifiedConnectionState(u),
+    connection_state: health,
+    connection_health: health,
+    dns_reachable: internetState.dns_ok,
+    health_checked_at: internetState.checked_at,
     last_traffic_at: stats.last_traffic_at,
     transport_observed: stats.transport_observed,
     used_bytes: stats.used_bytes,
@@ -1863,6 +1931,7 @@ app.get('/api/vpn/metrics', async (req, reply) => {
     active: stats.active,
     tunnel_open: stats.tunnel_open,
     connection_state: verifiedConnectionState(u),
+    connection_health: verifiedConnectionState(u),
     internet_reachable: internetState.ok,
     last_traffic_at: stats.last_traffic_at,
     used_upload: usedUpload,
@@ -1980,7 +2049,7 @@ app.get('/api/friend/import', async (req, reply) => {
   const origin = publicOrigin();
   const subUrl = `${origin}/api/sub/${s.token}${deviceId && !tcpPublic ? `?device=${deviceId}` : ''}`;
   const remark = String(u.display_name || u.username).replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) || 'TikTunnel';
-  const serverReady = processAlive(readPid('sing-box.pid'));
+  const serverReady = processAlive(readPid('sing-box'));
   const endpointCheck = await checkPublicEndpoint(s.token, cdb.getVpnClient(u.id)?.uuid);
   const ipv4 = await publicIPv4ForEndpoint();
   cdb.securityEvent('friend', 'import_link_issued', String(u.id), clientIp(req), `mode=${control.vpn_mode} endpoint_ok=${endpointCheck.ok}`);
@@ -2253,8 +2322,10 @@ app.get('/api/experimental/analyze', async (req, reply) => {
 app.get('/api/friend/live', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
   const fresh = cdb.getUser(a.user.id) || a.user;
+  const health = verifiedConnectionState(fresh);
   return reply.header('Cache-Control', 'no-store').send({ ok: true, ts: new Date().toISOString(),
-    quota_bytes: fresh.quota_bytes, ...liveStats(fresh), connection_state: verifiedConnectionState(fresh) });
+    quota_bytes: fresh.quota_bytes, ...liveStats(fresh), connection_state: health, connection_health: health,
+    dns_reachable: internetState.dns_ok });
 });
 app.get('/api/friend/subscription', async (req, reply) => {
   const a = guard(req, reply, 'friend'); if (!a) return;
@@ -2517,10 +2588,17 @@ function disk() {
   return { total: s.blocks * s.bsize, free: s.bavail * s.bsize };
 }
 function processAlive(pid) {
+  // pid 0 signals the whole process group and makes a missing PID file look
+  // like a healthy daemon. Reject it (and PID 1) before probing.
+  if (!Number.isSafeInteger(pid) || pid <= 1) return false;
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 function readPid(name) {
-  try { return Number(fs.readFileSync(path.join(ROOT, 'logs', `${name}.pid`), 'utf8').trim()); } catch { return 0; }
+  const file = String(name).endsWith('.pid') ? String(name).slice(0, -4) : String(name);
+  try {
+    const pid = Number(fs.readFileSync(path.join(ROOT, 'logs', `${file}.pid`), 'utf8').trim());
+    return Number.isSafeInteger(pid) && pid > 1 ? pid : 0;
+  } catch { return 0; }
 }
 function fdCount() {
   try { return fs.readdirSync('/proc/self/fd').length; } catch { return null; }
@@ -2618,7 +2696,7 @@ app.get('/api/monitor/server', async (req, reply) => {
     ts: new Date().toISOString(),
     ...systemStats(),
     observed_total_bytes: cdb.trafficTotalsAll(),
-    sing_box: processAlive(readPid('sing-box.pid')),
+    sing_box: processAlive(readPid('sing-box')),
     open_connections: Number(connections?.n || 0),
     friends: cdb.listUsers().filter((u) => !u.revoked_at).length
   });
@@ -2735,7 +2813,7 @@ app.get('/api/admin/stream', async (req, reply) => {
     return {
       ts: new Date().toISOString(),
       server: systemStats(),
-      sing_box: processAlive(readPid('sing-box.pid')),
+      sing_box: processAlive(readPid('sing-box')),
       open_connections: Number(connections?.n || 0),
       friends: cdb.listUsers().filter((u) => !u.revoked_at).length
     };
@@ -2763,6 +2841,187 @@ app.get('/api/transport', async (req, reply) => {
   });
 });
 
+// Allow-listed destinations for server-side path discovery. Only hosts that
+// already exist in the probe/research configuration are accepted; the client
+// cannot add a target. User input never reaches a shell.
+function pathTargets() {
+  const map = new Map();
+  const add = (raw, label, port = 443) => {
+    const host = networkPath.normalizeHost(String(raw || '').split(':')[0]);
+    if (!host || map.has(host)) return;
+    map.set(host, { id: host, host, port, label: label || host });
+  };
+  for (const entry of control.probe_endpoints || []) {
+    const [h, p] = String(entry).split(':');
+    add(h, `Probe ${h}`, Number(p) || 443);
+  }
+  if (control.tiktok_probe_host) add(control.tiktok_probe_host, 'TikTok CDN', 443);
+  for (const t of RESEARCH_TARGETS) add(t.host, t.label, 443);
+  for (const entry of control.path_targets || []) {
+    const [h, p] = String(entry).split(':');
+    add(h, `Configured ${h}`, Number(p) || 443);
+  }
+  return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
+}
+
+app.get('/api/network/path', async (req, reply) => {
+  const session = sessionFor(req);
+  if (!session) return reply.code(401).send({ ok: false, error: 'unauthorized' });
+  if (rateLimited(req, 'network_path', 6, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
+  const targets = pathTargets();
+  if (!targets.length) {
+    return reply.header('Cache-Control', 'no-store').send({
+      ok: false, error: 'no_targets_allowed', targets: [],
+      note: 'No path target is configured. Add TIKTUNNEL_PATH_TARGETS to enable discovery.'
+    });
+  }
+  const requested = String(req.query.target || '').trim().toLowerCase();
+  const target = targets.find((t) => t.id === requested) || targets[0];
+  const result = await networkPath.discoverPath({
+    host: target.host, port: target.port,
+    allowlist: targets.map((t) => t.host),
+    maxHops: Math.min(24, Math.max(1, Number(control.path_max_hops) || 16)),
+    timeoutMs: 1200
+  });
+  const visible = { ...result };
+  if (session.role !== 'admin' && result.ok) {
+    visible.gateway = null;
+    visible.hops = result.hops.map((hop) => hop.ip && !networkPath.isPublicIp(hop.ip)
+      ? { ...hop, ip: null, ip_redacted: true }
+      : hop);
+  }
+  return reply.header('Cache-Control', 'no-store').code(result.ok ? 200 : 400).send({
+    ...visible,
+    targets,
+    note: 'Observed from the cloud VPN server. Client device and tunnel state are reported separately by the authenticated session.'
+  });
+});
+
+const LIVE_WINDOW_MS = 60000;
+const IDLE_WINDOW_MS = 10 * 60000;
+const OFFLINE_WINDOW_MS = 30 * 86400 * 1000;
+function liveUserStatus(row, now) {
+  const lastTraffic = row.last_traffic_ms || 0;
+  const lastActivity = row.last_activity_ms || 0;
+  const lastSeen = row.last_seen_ms || 0;
+  if ((lastTraffic && now - lastTraffic <= LIVE_WINDOW_MS)
+    || (lastActivity && now - lastActivity <= LIVE_WINDOW_MS)) return 'online';
+  if (row.open_sessions > 0 || row.open_pairs > 0) return 'idle';
+  if (lastSeen && now - lastSeen <= OFFLINE_WINDOW_MS) return 'offline';
+  return 'unknown';
+}
+function liveUsersSnapshot(now = Date.now()) {
+  const byUser = new Map();
+  const touch = (userId) => {
+    if (!byUser.has(userId)) {
+      byUser.set(userId, {
+        last_traffic_ms: 0, last_activity_ms: 0, open_sessions: 0, open_pairs: 0,
+        connected_at_ms: 0, up_bytes: 0, down_bytes: 0, devices: new Set()
+      });
+    }
+    return byUser.get(userId);
+  };
+  const open = cdb.db.prepare(`SELECT s.id, s.user_id, s.device_id, s.ts_start, s.last_traffic_at,
+      s.upload_bytes, s.download_bytes FROM connection_sessions s WHERE s.ts_end IS NULL`).all();
+  for (const s of open) {
+    const row = touch(s.user_id);
+    row.open_sessions++;
+    if (s.device_id) row.devices.add(s.device_id);
+    const start = Date.parse(s.ts_start || '') || 0;
+    if (start && (!row.connected_at_ms || start < row.connected_at_ms)) row.connected_at_ms = start;
+    const traffic = Date.parse(s.last_traffic_at || '') || 0;
+    if (traffic > row.last_traffic_ms) row.last_traffic_ms = traffic;
+    row.up_bytes += Number(s.upload_bytes || 0);
+    row.down_bytes += Number(s.download_bytes || 0);
+  }
+  for (const p of wsPairs) {
+    const row = touch(p.user.id);
+    row.open_pairs++;
+    if (p.deviceId) row.devices.add(p.deviceId);
+    const start = Number(p.startedAt) || 0;
+    if (start && (!row.connected_at_ms || start < row.connected_at_ms)) row.connected_at_ms = start;
+    if (Number(p.lastActivity) > row.last_activity_ms) row.last_activity_ms = Number(p.lastActivity);
+    row.up_bytes += Number(p.upBytes || 0);
+    row.down_bytes += Number(p.downBytes || 0);
+  }
+  const users = cdb.listUsers().filter((u) => !u.revoked_at).map((u) => {
+    const row = byUser.get(u.id) || {
+      last_traffic_ms: 0, last_activity_ms: 0, open_sessions: 0, open_pairs: 0,
+      connected_at_ms: 0, up_bytes: 0, down_bytes: 0, devices: new Set()
+    };
+    const lastSeen = Date.parse(u.last_seen || '') || 0;
+    const status = liveUserStatus({ ...row, last_seen_ms: lastSeen }, now);
+    const connectedAt = row.connected_at_ms ? new Date(row.connected_at_ms).toISOString() : null;
+    const nowIso = new Date(now).toISOString();
+    return {
+      id: u.id,
+      username: u.username,
+      display_name: u.display_name,
+      role: 'Friend',
+      account_type: Number(u.quota_bytes || 0) > 0 ? 'Metered' : 'Unlimited',
+      status,
+      enabled: u.enabled === 1,
+      exhausted: u.exhausted === 1,
+      server: null,
+      server_note: 'Per-session cloud server name is not stored by this build.',
+      connected_at: connectedAt,
+      uptime_seconds: connectedAt ? Math.max(0, Math.floor((now - Date.parse(connectedAt)) / 1000)) : null,
+      last_traffic_at: row.last_traffic_ms ? new Date(row.last_traffic_ms).toISOString() : null,
+      last_seen: u.last_seen || null,
+      updated_at: nowIso,
+      session_bytes: { up: row.up_bytes, down: row.down_bytes },
+      active_sessions: row.open_sessions,
+      active_tunnels: row.open_pairs,
+      devices: [...row.devices].slice(0, 8),
+      privileged: false
+    };
+  });
+  const admin = {
+    id: 'privileged-admin', username: null, display_name: 'Administrator',
+    role: 'Administrator', account_type: 'Privileged', status: 'unknown',
+    enabled: true, exhausted: false, server: null,
+    server_note: 'Administrator identity and credentials are intentionally not listed.',
+    connected_at: null, uptime_seconds: null, last_traffic_at: null, last_seen: null,
+    updated_at: new Date(now).toISOString(), session_bytes: { up: 0, down: 0 },
+    active_sessions: 0, active_tunnels: 0, devices: [], privileged: true
+  };
+  return { users, admin };
+}
+app.get('/api/admin/live-users', async (req, reply) => {
+  const a = guard(req, reply, 'admin'); if (!a) return;
+  const now = Date.now();
+  const { users, admin } = liveUsersSnapshot(now);
+  const q = String(req.query.q || '').trim().toLowerCase().slice(0, 64);
+  const status = String(req.query.status || 'all').toLowerCase();
+  const includePrivileged = req.query.include_privileged === '1';
+  const pageSize = Math.min(50, Math.max(5, Number.parseInt(req.query.page_size, 10) || 10));
+  const pageNo = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+  let rows = users;
+  if (q) rows = rows.filter((u) => String(u.display_name || '').toLowerCase().includes(q)
+    || String(u.username || '').toLowerCase().includes(q));
+  if (['online', 'idle', 'offline', 'unknown'].includes(status)) rows = rows.filter((u) => u.status === status);
+  const counts = { all: users.length, online: 0, idle: 0, offline: 0, unknown: 0 };
+  for (const u of users) counts[u.status] = (counts[u.status] || 0) + 1;
+  if (includePrivileged && !q && (status === 'all' || status === admin.status)) rows = [admin, ...rows];
+  const total = rows.length;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(pageNo, pages);
+  const slice = rows.slice((safePage - 1) * pageSize, safePage * pageSize);
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    updated_at: new Date(now).toISOString(),
+    users: slice,
+    counts,
+    page: safePage,
+    page_size: pageSize,
+    pages,
+    total,
+    filters: { q, status },
+    heartbeat: { live_window_ms: LIVE_WINDOW_MS, idle_window_ms: IDLE_WINDOW_MS },
+    note: 'Status is derived from open VPN sessions/tunnels and observed traffic, never from a past login. Administrator rows contain no credentials.'
+  });
+});
+
 app.get('/api/admin/connections', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
   const open = cdb.db.prepare(`SELECT s.id, s.user_id, u.username, s.device_id, s.ts_start, s.last_traffic_at,
@@ -2787,7 +3046,7 @@ app.get('/api/admin/health', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
   let dbIntegrity = null;
   try { dbIntegrity = cdb.db.prepare('PRAGMA integrity_check').get(); } catch (e) { dbIntegrity = { integrity_check: e.message }; }
-  const sbPid = readPid('sing-box.pid');
+  const sbPid = readPid('sing-box');
   const tls = tlsStatus();
   const checks = {
     api: true,
@@ -2796,7 +3055,7 @@ app.get('/api/admin/health', async (req, reply) => {
     db_integrity: String(dbIntegrity?.integrity_check || '').toLowerCase() === 'ok',
     tls_configured: !!control.tls_enabled,
     tls_valid: !control.tls_enabled || (!!tls.enabled && !tls.error && !tls.expired && tls.key_matches !== false),
-    ws_proxy: processAlive(readPid('port-mux.pid')),
+    ws_proxy: processAlive(readPid('port-mux')),
     quota_worker: true
   };
   const ok = checks.api && checks.sing_box_process && checks.db_integrity && checks.tls_valid;
@@ -2831,8 +3090,14 @@ function vpnCoreStatus() {
       strict_public: control.require_public_endpoint === true },
     watchdog: processAlive(readPid('watchdog')),
     mode: control.publicTransport,
-    tls: control.tls_enabled === true
+    tls: control.tls_enabled === true,
+    // Lifecycle buttons are development tooling. Production clients should
+    // treat the VPN core as remote cloud infrastructure and only observe it.
+    dev_controls: vpnDevControlsEnabled()
   };
+}
+function vpnDevControlsEnabled() {
+  return control.dev_controls === true && isPrivateOrLocalHost(publicEndpoint().host);
 }
 function runVpnScript(action) {
   const script = VPN_SCRIPTS[action];
@@ -2854,6 +3119,7 @@ app.get('/api/admin/vpn/status', async (req, reply) => {
 });
 app.get('/api/admin/vpn/health', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
+  if (!vpnDevControlsEnabled()) return reply.code(404).send({ ok: false, error: 'dev_controls_disabled' });
   if (rateLimited(req, 'vpn_health', 10, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
   const r = await runVpnScript('health');
   const checks = r.output.split('\n').filter((l) => /^(PASS|FAIL)\s/.test(l)).map((l) => ({ ok: l.startsWith('PASS'), label: l.slice(5).trim() }));
@@ -2868,6 +3134,7 @@ app.post('/api/admin/vpn/:action', async (req, reply) => {
   if (!Object.hasOwn(VPN_SCRIPTS, action) || action === 'health') {
     return reply.code(400).send({ ok: false, error: 'invalid_action' });
   }
+  if (!vpnDevControlsEnabled()) return reply.code(404).send({ ok: false, error: 'dev_controls_disabled' });
   if (rateLimited(req, 'vpn_action', 10, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
   cdb.audit(a.user?.username || 'admin', `vpn_core_${action}`, 'vpn-core', `ip=${clientIp(req)}`);
   // stop/restart kill this very process; acknowledge first, then run the
@@ -2917,7 +3184,7 @@ app.get('/api/admin/report', async (req, reply) => {
   const users = cdb.listUsers().filter((u) => !u.revoked_at);
   const stats = systemStats();
   const tls = tlsStatus();
-  const sbPid = readPid('sing-box.pid');
+  const sbPid = readPid('sing-box');
   const api24Cfg = api24.getConfig();
   const researchRuns = cdb.listResearchRuns(30).map((r) => ({
     ts: r.ts, branch: r.branch, target: r.target, kind: r.kind, status: r.status, verdict: r.verdict
@@ -2952,7 +3219,7 @@ app.get('/api/admin/report', async (req, reply) => {
       db_integrity: (() => { try { return String(cdb.db.prepare('PRAGMA quick_check').get()?.quick_check || '').toLowerCase() === 'ok'; } catch { return false; } })(),
       tls_configured: !!control.tls_enabled,
       tls_valid: !control.tls_enabled || (!!tls.enabled && !tls.error && !tls.expired && tls.key_matches !== false),
-      ws_proxy: processAlive(readPid('port-mux.pid'))
+      ws_proxy: processAlive(readPid('port-mux'))
     },
     process: { pid: process.pid, rss_kb: procRssKb(), fd_count: fdCount(), uptime_s: Math.floor(process.uptime()), cpu_pct: stats.cpu_pct },
     host: { ram_used_kb: stats.ram_used_kb, ram_total_kb: stats.ram_total_kb, disk_free: stats.disk_free, disk_total: stats.disk_total },
@@ -2995,6 +3262,7 @@ const wsHandshakeSamples = [];
 let wsRejected = 0;
 const wsRejectReasons = new Map();
 const wsCloseReasons = new Map();
+const userLastError = new Map();
 
 function rejectReason(reason) {
   wsRejected++;
@@ -3088,6 +3356,39 @@ function drainQueue(sock, queue) {
   return queue.items.length === 0;
 }
 
+// A burst on one leg must not kill the tunnel. Hold the frame, pause the
+// source socket, and replay in order once the destination queue drains.
+function holdFrame(pair, src, queue, data, side) {
+  if (src.readyState !== WebSocket.OPEN) { closePair(pair, 1006, `${side}_closed`); return; }
+  pair.heldFrames = pair.heldFrames || [];
+  pair.heldBytes = pair.heldBytes || 0;
+  const size = Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data));
+  if (pair.heldBytes + size > 8 * queueLimits().bytes) {
+    closePair(pair, 1013, `${side}_backpressure_overflow`);
+    return;
+  }
+  pair.heldFrames.push({ src, queue, data });
+  pair.heldBytes += size;
+  const sock = src._socket;
+  if (sock && sock.pause && !sock.isPaused()) sock.pause();
+  if (pair.bpTimer) return;
+  pair.bpTimer = setInterval(() => {
+    if (pair.closed) { clearInterval(pair.bpTimer); pair.bpTimer = null; return; }
+    const low = queueLimits().low;
+    if (pair.heldFrames.some((h) => h.queue.bytes > low)) return;
+    const held = pair.heldFrames.splice(0);
+    for (const h of held) {
+      if (!queueSend(h.src, h.queue, h.data)) { pair.heldFrames.unshift(h); break; }
+      pair.heldBytes -= Buffer.isBuffer(h.data) ? h.data.length : Buffer.byteLength(String(h.data));
+    }
+    if (pair.heldFrames.length) return;
+    clearInterval(pair.bpTimer); pair.bpTimer = null;
+    const s = held[0]?.src?._socket;
+    if (s && s.resume && !s.destroyed) s.resume();
+  }, 10);
+  if (pair.bpTimer.unref) pair.bpTimer.unref();
+}
+
 function flushPair(pair, final = false) {
   if (!pair || pair.closed && !final) return;
   const du = pair.upBytes - pair.countedUp;
@@ -3120,9 +3421,16 @@ function flushPair(pair, final = false) {
 function closePair(pair, code = 1000, reason = 'normal') {
   if (!pair || pair.closed) return;
   wsCloseReasons.set(`${code}:${reason}`, (wsCloseReasons.get(`${code}:${reason}`) || 0) + 1);
+  if (code !== 1000 && pair.user?.id) {
+    userLastError.set(pair.user.id, { reason, code, at: Date.now() });
+  }
   pair.closed = true;
   if (pair.flushTimer) clearTimeout(pair.flushTimer);
   pair.flushTimer = null;
+  if (pair.bpTimer) clearInterval(pair.bpTimer);
+  pair.bpTimer = null;
+  pair.heldFrames = [];
+  pair.heldBytes = 0;
   stopQueuePump(pair.clientQueue);
   stopQueuePump(pair.upQueue);
   try { flushPair(pair, true); } catch {}
@@ -3401,7 +3709,7 @@ app.server.on('upgrade', (req, socket, head) => {
       pair.lastLiveness = Date.now();
       pair.lastTrafficAt = Date.now();
       bumpLiveTraffic(user.id, n, 0);
-      if (!queueSend(up, pair.clientQueue, d)) { closePair(pair, 1013, 'upstream_queue_overflow'); return; }
+      if (!queueSend(up, pair.clientQueue, d)) { holdFrame(pair, up, pair.clientQueue, d, 'upstream'); }
       scheduleFlush();
     });
     up.on('message', (d) => {
@@ -3413,7 +3721,7 @@ app.server.on('upgrade', (req, socket, head) => {
       pair.lastLiveness = Date.now();
       pair.lastTrafficAt = Date.now();
       bumpLiveTraffic(user.id, 0, n);
-      if (!queueSend(ws, pair.upQueue, d)) { closePair(pair, 1013, 'client_queue_overflow'); return; }
+      if (!queueSend(ws, pair.upQueue, d)) { holdFrame(pair, ws, pair.upQueue, d, 'client'); }
       scheduleFlush();
     });
     up.on('open', () => {
@@ -3430,6 +3738,23 @@ app.server.on('upgrade', (req, socket, head) => {
     ws.on('unexpected-response', () => closePair(pair, 1011, 'unexpected_response'));
   });
 });
+
+// A process restart can orphan connection_sessions with ts_end=NULL. Left
+// alone they inflate open_connections forever and hide real outages.
+function reconcileSessions() {
+  const live = new Set([...wsPairs].map((p) => p.sid));
+  const cutoff = Date.now() - 10 * 60 * 1000;
+  let fixed = 0;
+  for (const row of cdb.db.prepare('SELECT id, ts_start FROM connection_sessions WHERE ts_end IS NULL').all()) {
+    if (live.has(row.id) || Date.parse(row.ts_start) >= cutoff) continue;
+    try {
+      cdb.db.prepare('UPDATE connection_sessions SET ts_end=?, status=? WHERE id=?')
+        .run(cdb.now(), 'reconciled_stale', row.id);
+      fixed++;
+    } catch {}
+  }
+  if (fixed) cdb.audit('session-reconciler', 'stale_sessions_closed', 'system', `count=${fixed}`);
+}
 
 function enforceQuota() {
   for (const u of cdb.listUsers()) {
@@ -3456,6 +3781,7 @@ function enforceQuota() {
       applyConfig().catch(() => {});
     }
   }
+  reconcileSessions();
   cdb.purgeSessions();
   cdb.purgeApiTokens();
   const t = Date.now();
@@ -3492,6 +3818,7 @@ async function main() {
   process.stdout.write(`tiktunnel-control listening on ${control.appHost}:${control.internalPort} public=${control.appPort} mode=${control.publicTransport}\n`);
   sampleSystemRates();
   sampleLiveRates();
+  reconcileSessions();
   setInterval(enforceQuota, Number(control.quota_check_ms || 10000)).unref();
   setInterval(() => {
     const s = systemStats();

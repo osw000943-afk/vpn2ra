@@ -3,7 +3,9 @@
 class ReconnectionController {
   constructor(options = {}) {
     this.enabled = options.enabled !== false;
-    this.maxAttempts = Math.max(0, Number(options.maxAttempts) || 0);
+    // 0 means retry indefinitely with a capped delay; any positive value is
+    // a hard cap. Both are valid deployment policies.
+    this.maxAttempts = Math.max(0, Number(options.maxAttempts));
     this.baseDelayMs = Math.max(1, Number(options.baseDelayMs) || 500);
     this.maxDelayMs = Math.max(this.baseDelayMs, Number(options.maxDelayMs) || 30000);
     this.jitter = Math.min(0.99, Math.max(0, Number(options.jitter) || 0));
@@ -33,7 +35,8 @@ class ReconnectionController {
   }
 
   shouldReconnect() {
-    return this.enabled && !this.cancelled && this.attempts < this.maxAttempts;
+    if (!this.enabled || this.cancelled) return false;
+    return this.maxAttempts === 0 || this.attempts < this.maxAttempts;
   }
 
   nextDelay() {
@@ -47,6 +50,9 @@ class ReconnectionController {
 
   schedule(connectFn) {
     if (!this.shouldReconnect()) return false;
+    // An error and a close can fire for the same failed open(). Without this
+    // guard both schedule a timer and the first handle is leaked.
+    if (this.timer !== null) this.clearFn(this.timer);
     const delay = this.nextDelay();
     this.timer = this.timerFn(() => {
       this.timer = null;

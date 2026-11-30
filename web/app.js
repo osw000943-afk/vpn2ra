@@ -122,13 +122,13 @@ function timedFetch(path, opts = {}, ms = 9000) {
   const timer = setTimeout(() => ctrl.abort(), ms);
   return fetch(path, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(timer));
 }
-async function api(path, opts = {}, refreshed = false) {
+async function api(path, opts = {}, refreshed = false, timeoutMs = 9000) {
   const o = { credentials: 'same-origin', headers: {}, ...opts };
   o.headers = { ...o.headers };
   if (opts.body) o.headers['Content-Type'] = 'application/json';
   const csrf = sessionStorage.getItem('csrf') || csrfFromCookie();
   if (csrf) o.headers['x-csrf-token'] = csrf;
-  const r = await timedFetch(path, o);
+  const r = await timedFetch(path, o, timeoutMs);
   let d = {};
   try { d = await r.json(); } catch { d = {}; }
   if (!r.ok) {
@@ -136,7 +136,7 @@ async function api(path, opts = {}, refreshed = false) {
       const fresh = await timedFetch('/api/auth/me', { credentials: 'same-origin' }, 5000).then(x => x.json()).catch(() => ({}));
       if (fresh.ok && fresh.csrf) {
         sessionStorage.setItem('csrf', fresh.csrf);
-        return api(path, opts, true);
+        return api(path, opts, true, timeoutMs);
       }
       sessionStorage.clear(); location.href = '/';
     }
@@ -275,7 +275,7 @@ const TAB_META = {
   'Security': ['shield', 'Bảo mật'], 'Gaming': ['gamepad', 'Gaming'], 'Servers': ['server', 'Servers'],
   'Logs': ['list', 'Logs'], 'Wrapper': ['route', 'Wrapper'],
   'Network Map': ['network', 'Sơ đồ mạng'], 'Traffic Analytics': ['chart', 'Phân tích traffic'],
-  'Audit': ['shield', 'Kiểm toán']
+  'Audit': ['shield', 'Kiểm toán'], 'Live Users': ['users', 'Người dùng trực tuyến']
 };
 function tabLabel(k) { return (TAB_META[k] || ['info', k])[1]; }
 function shell(title) {
@@ -289,7 +289,7 @@ function shell(title) {
   const toggleGlyph = collapsed ? 'panel-right' : 'panel-left';
   return `<div class="layout">
     <aside class="sidebar" id="sidebar">
-      <div class="brand"><span class="brand-mark">T</span><span><b>TikTunnl</b><small>Network Infrastructure</small></span></div>
+      <div class="brand"><span class="brand-mark" id="brand-mark"><img src="/assets/branding/mark.svg" alt="" loading="eager" onerror="this.parentElement.textContent='T';this.parentElement.classList.add('fallback')"></span><span><b>TikTunnl</b><small>Cloud VPN Control</small></span></div>
       <div class="side-label"><span>Navigation</span></div>
       <nav class="side-nav" id="tabs" aria-label="Điều hướng chính"></nav>
       <div class="side-foot">
@@ -304,6 +304,7 @@ function shell(title) {
       <div class="crumb"><small>TikTunnl / ${esc(me?.role || '')} / Control plane</small><b id="page-title">${esc(title)}</b></div>
       <div class="top-actions">
         <span class="live-chip" id="live-chip" hidden>LIVE</span>
+        <button class="ghost small icon-btn" id="bg-btn" aria-label="Tuỳ chỉnh nền" aria-expanded="false" aria-controls="bg-panel">${icon('sun')}</button>
         <button class="ghost small icon-btn" id="notif-btn" aria-label="Thông báo" aria-expanded="false" aria-controls="notif-panel">${icon('bell')}<span class="badge" id="notif-badge" hidden>0</span></button>
         <button class="ghost icon-btn" id="clear-cache" aria-label="Tải lại không dùng cache">${icon('refresh')}</button>
       </div>
@@ -363,7 +364,12 @@ function bindShell() {
     const btn = document.getElementById('theme-toggle');
     btn.innerHTML = `${icon(nextIcon)}<span>${next === 'light' ? 'Dark mode' : 'Light mode'}</span>`;
     btn.setAttribute('aria-label', next === 'light' ? 'Dark mode' : 'Light mode');
+    if (bgMode() === 'system') applyBackground();
   };
+  const bgBtn = document.getElementById('bg-btn');
+  if (bgBtn) {
+    bgBtn.onclick = (e) => { e.stopPropagation(); openBackgroundPanel(); };
+  }
   const sidebar = document.getElementById('sidebar');
   const backdrop = document.getElementById('sidebar-backdrop');
   const menuBtn = document.getElementById('menu-toggle');
@@ -404,7 +410,7 @@ function mount(title, builders, initial) {
   const groups = [
     ['Core', ['Overview', 'Monitoring', 'Network Map', 'Traffic Analytics', 'Connection']],
     ['Infrastructure', ['Servers', 'Network', 'Gaming', 'Routing', 'Wrapper', 'Experimental', 'Network Test']],
-    ['Access', ['Users', 'Quota', 'Devices', 'Logs', 'Data Usage', 'Shadowrocket']],
+    ['Access', ['Users', 'Live Users', 'Quota', 'Devices', 'Logs', 'Data Usage', 'Shadowrocket']],
     ['Assurance', ['Diagnostics', 'Security', 'Audit']],
     ['System', ['Settings', 'Research']]
   ];
@@ -501,24 +507,555 @@ function showMfaScreen(ticket) {
   document.getElementById('mfa-back').onclick = () => authScreen();
 }
 
-function gaugeHtml() {
-  return `<div class="gauge-box"><svg viewBox="0 0 200 124" class="gauge" aria-hidden="true">
-    <path d="M20 110 A80 80 0 0 1 180 110" fill="none" stroke="var(--line)" stroke-width="12" stroke-linecap="round"/>
-    <path id="gauge-arc" d="M20 110 A80 80 0 0 1 180 110" fill="none" stroke="var(--accent)" stroke-width="12" stroke-linecap="round" stroke-dasharray="251.3" stroke-dashoffset="251.3"/>
-    <line id="gauge-needle" x1="100" y1="110" x2="100" y2="42" stroke="var(--fg)" stroke-width="3" stroke-linecap="round" transform="rotate(-90 100 110)"/>
-    <circle cx="100" cy="110" r="5" fill="var(--fg)"/></svg>
-    <div class="gauge-value"><b id="gauge-num">0.0</b><span>Mbps</span></div></div>`;
+/* ===================================================================
+   Dynamic background system
+   - 8 designed presets, one active image at a time (lazy, no preload of all)
+   - manual / auto (local time) / system (prefers-color-scheme)
+   - optional weather only after an explicit opt-in + location permission.
+     Any failure falls back to the local-time preset, never to invented data.
+   =================================================================== */
+const BACKGROUNDS = [
+  { id: 'pure-white', label: 'Pure White', tone: 'light', chip: '#ffffff,#f3edff' },
+  { id: 'dreamy-pink', label: 'Dreamy Pink', tone: 'light', chip: '#ffe3f1,#f7d9ff' },
+  { id: 'lavender-sky', label: 'Lavender Sky', tone: 'light', chip: '#e3defe,#cfe9ff' },
+  { id: 'sunrise', label: 'Sunrise', tone: 'light', chip: '#fff0df,#ffd8e4' },
+  { id: 'sunset', label: 'Sunset', tone: 'dark', chip: '#8a5a9c,#ff9a8b' },
+  { id: 'starry-night', label: 'Starry Night', tone: 'dark', chip: '#101433,#3a2f68' },
+  { id: 'sunny-sky', label: 'Sunny Sky', tone: 'light', chip: '#c6e9ff,#eaf9ff' },
+  { id: 'rainy-sky', label: 'Rainy Sky', tone: 'dark', chip: '#4d5e79,#a9bccf' }
+];
+const BG_STORE = {
+  mode: 'tiktunnel_bg_mode', preset: 'tiktunnel_bg_preset',
+  weather: 'tiktunnel_bg_weather_optin', coords: 'tiktunnel_bg_coords', cache: 'tiktunnel_bg_weather_cache'
+};
+let bgTimer = null;
+let bgPanelOutside = null;
+function bgById(id) { return BACKGROUNDS.find(b => b.id === id) || BACKGROUNDS[0]; }
+function bgMode() {
+  const m = localStorage.getItem(BG_STORE.mode);
+  return ['manual', 'auto', 'system'].includes(m) ? m : 'auto';
 }
-function setGauge(mbps, label = '') {
-  const pct = Math.max(0, Math.min(1, Number(mbps || 0) / 100));
-  const arc = document.getElementById('gauge-arc');
-  if (arc) {
-    arc.style.strokeDashoffset = String(251.3 * (1 - pct));
-    arc.style.stroke = pct > 0.8 ? 'var(--err)' : pct > 0.5 ? 'var(--warn)' : 'var(--accent)';
-    document.getElementById('gauge-needle').setAttribute('transform', `rotate(${-90 + 180 * pct} 100 110)`);
+function bgManualPreset() {
+  const id = localStorage.getItem(BG_STORE.preset);
+  return BACKGROUNDS.some(b => b.id === id) ? id : 'dreamy-pink';
+}
+function bgTimePreset(now = new Date()) {
+  const h = now.getHours() + now.getMinutes() / 60;
+  if (h >= 5 && h < 7) return 'sunrise';
+  if (h >= 7 && h < 17) return 'sunny-sky';
+  if (h >= 17 && h < 19) return 'sunset';
+  return 'starry-night';
+}
+function bgSystemPreset() {
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'starry-night' : 'sunny-sky';
+}
+function bgCoords() {
+  try {
+    const c = JSON.parse(localStorage.getItem(BG_STORE.coords) || 'null');
+    if (c && Number.isFinite(c.lat) && Number.isFinite(c.lon)) return c;
+  } catch {}
+  return null;
+}
+async function bgWeatherCode() {
+  if (localStorage.getItem(BG_STORE.weather) !== '1') return null;
+  const cached = (() => { try { return JSON.parse(localStorage.getItem(BG_STORE.cache) || 'null'); } catch { return null; } })();
+  if (cached && Date.now() - cached.ts < 30 * 60000 && Number.isFinite(cached.code)) return cached.code;
+  const c = bgCoords();
+  if (!c) return null;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(c.lat)}&longitude=${encodeURIComponent(c.lon)}&current=weather_code&timezone=auto`, { signal: ctrl.signal, cache: 'no-store' });
+    clearTimeout(timer);
+    if (!r.ok) return null;
+    const d = await r.json();
+    const code = Number(d?.current?.weather_code);
+    if (!Number.isFinite(code)) return null;
+    localStorage.setItem(BG_STORE.cache, JSON.stringify({ code, ts: Date.now() }));
+    return code;
+  } catch { return null; }
+}
+function bgPresetForWeather(code, fallback, now = new Date()) {
+  if (!Number.isFinite(code)) return fallback;
+  const day = now.getHours() >= 7 && now.getHours() < 19;
+  if (code >= 95) return 'rainy-sky';
+  if (code >= 51 && code <= 82) return 'rainy-sky';
+  if (code === 45 || code === 48) return day ? 'lavender-sky' : 'rainy-sky';
+  if (code >= 1 && code <= 3) return day ? 'lavender-sky' : 'starry-night';
+  if (code === 0) return day ? 'sunny-sky' : 'starry-night';
+  return fallback;
+}
+async function resolveBackgroundId() {
+  const mode = bgMode();
+  if (mode === 'manual') return bgManualPreset();
+  if (mode === 'system') return bgSystemPreset();
+  const fallback = bgTimePreset();
+  if (localStorage.getItem(BG_STORE.weather) === '1') {
+    const code = await bgWeatherCode();
+    return bgPresetForWeather(code, fallback);
   }
-  if (label) document.getElementById('gauge-num').textContent = mbpsText(mbps);
+  return fallback;
 }
+function ensureBackgroundLayer() {
+  let layer = document.getElementById('bg-layer');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.id = 'bg-layer';
+    layer.setAttribute('aria-hidden', 'true');
+    document.body.prepend(layer);
+  }
+  return layer;
+}
+async function applyBackground(explicitId) {
+  const id = explicitId || await resolveBackgroundId();
+  const preset = bgById(id);
+  const layer = ensureBackgroundLayer();
+  const html = document.documentElement;
+  html.dataset.bgPreset = preset.id;
+  html.dataset.bgTone = preset.tone;
+  html.dataset.bgMode = bgMode();
+  const url = `/assets/backgrounds/${preset.id}.svg`;
+  if (layer.dataset.url === url && layer.classList.contains('is-ready')) return preset;
+  layer.dataset.url = url;
+  layer.classList.add('is-loading');
+  layer.classList.remove('is-ready');
+  const img = new Image();
+  img.onload = () => {
+    if (layer.dataset.url !== url) return;
+    layer.style.backgroundImage = `url("${url}")`;
+    layer.classList.remove('is-loading');
+    layer.classList.add('is-ready');
+  };
+  img.onerror = () => {
+    if (layer.dataset.url !== url) return;
+    // Keep the token gradient as a valid, readable fallback.
+    layer.style.backgroundImage = '';
+    layer.classList.remove('is-loading');
+    layer.classList.add('is-ready');
+  };
+  img.src = url;
+  return preset;
+}
+function scheduleBackgroundRefresh() {
+  clearInterval(bgTimer);
+  bgTimer = setInterval(() => {
+    if (document.hidden) return;
+    if (bgMode() === 'manual') return;
+    applyBackground();
+  }, 60000);
+  document.removeEventListener('visibilitychange', bgVisibility);
+  document.addEventListener('visibilitychange', bgVisibility);
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq.__ttBound) mq.removeEventListener('change', bgSystemChange);
+    mq.__ttBound = true;
+    mq.addEventListener('change', bgSystemChange);
+  }
+}
+function bgVisibility() { if (!document.hidden && bgMode() !== 'manual') applyBackground(); }
+function bgSystemChange() { if (bgMode() === 'system') applyBackground(); }
+function initBackground() {
+  ensureBackgroundLayer();
+  applyBackground();
+  scheduleBackgroundRefresh();
+}
+function backgroundPanelHtml() {
+  const mode = bgMode();
+  const active = document.documentElement.dataset.bgPreset || bgManualPreset();
+  const weatherOn = localStorage.getItem(BG_STORE.weather) === '1';
+  return `<div class="bg-panel" id="bg-panel" role="dialog" aria-label="Tuỳ chỉnh nền">
+    <div class="panel-head" style="margin-bottom:4px"><h3>Nền mộng mơ</h3><button class="ghost small" id="bg-close" aria-label="Đóng">${icon('x')}</button></div>
+    <p class="sub">8 phong cảnh riêng. Chỉ ảnh đang chọn được tải.</p>
+    <div class="bg-presets" role="group" aria-label="Preset nền">
+      ${BACKGROUNDS.map(b => `<button class="bg-swatch" data-bg-id="${b.id}" aria-pressed="${active === b.id}" title="${esc(b.label)}" style="background:linear-gradient(150deg,${b.chip})"><span>${esc(b.label)}</span></button>`).join('')}
+    </div>
+    <div class="bg-modes" role="group" aria-label="Chế độ nền">
+      <button data-bg-mode="manual" class="${mode === 'manual' ? 'active' : 'ghost'}">Thủ công</button>
+      <button data-bg-mode="auto" class="${mode === 'auto' ? 'active' : 'ghost'}">Tự động</button>
+      <button data-bg-mode="system" class="${mode === 'system' ? 'active' : 'ghost'}">Theo hệ thống</button>
+    </div>
+    <div class="bg-weather">
+      <label class="check" style="margin:0"><input type="checkbox" id="bg-weather" ${weatherOn ? 'checked' : ''}> Dùng thời tiết (cần vị trí)</label>
+      <button class="ghost small" id="bg-locate" ${weatherOn ? '' : 'disabled'}>Chia sẻ vị trí</button>
+    </div>
+    <p class="bg-note" id="bg-note">${mode === 'auto'
+      ? 'Tự động theo giờ địa phương: bình minh → ban ngày → hoàng hôn → ban đêm. Thời tiết chỉ dùng khi bạn bật và cấp vị trí.'
+      : mode === 'system' ? 'Theo thiết lập sáng/tối của hệ điều hành.' : 'Ảnh nền do bạn chọn; không tự thay đổi.'}</p>
+    <p class="bg-note">Nếu tải ảnh thời tiết thất bại, hệ thống quay về nền theo giờ. Không có thời tiết giả.</p>
+  </div>`;
+}
+function bindBackgroundPanel() {
+  const panel = document.getElementById('bg-panel');
+  if (!panel) return;
+  const rerender = () => {
+    const host = panel.parentElement;
+    panel.remove();
+    if (host) host.insertAdjacentHTML('beforeend', backgroundPanelHtml());
+    bindBackgroundPanel();
+  };
+  panel.querySelectorAll('[data-bg-id]').forEach(b => b.onclick = async () => {
+    localStorage.setItem(BG_STORE.mode, 'manual');
+    localStorage.setItem(BG_STORE.preset, b.dataset.bgId);
+    await applyBackground(b.dataset.bgId);
+    rerender();
+  });
+  panel.querySelectorAll('[data-bg-mode]').forEach(b => b.onclick = async () => {
+    localStorage.setItem(BG_STORE.mode, b.dataset.bgMode);
+    await applyBackground();
+    rerender();
+  });
+  const weather = document.getElementById('bg-weather');
+  if (weather) weather.onchange = () => {
+    if (weather.checked) {
+      localStorage.setItem(BG_STORE.weather, '1');
+      toast('Đã bật thời tiết. Nhấn “Chia sẻ vị trí” để cấp vị trí.');
+    } else {
+      localStorage.removeItem(BG_STORE.weather);
+      localStorage.removeItem(BG_STORE.cache);
+      localStorage.removeItem(BG_STORE.coords);
+      toast('Đã tắt thời tiết; dùng nền theo giờ.');
+      applyBackground();
+    }
+    rerender();
+  };
+  const locate = document.getElementById('bg-locate');
+  if (locate) locate.onclick = () => {
+    if (!navigator.geolocation) { toast('Thiết bị không hỗ trợ định vị'); return; }
+    locate.disabled = true; locate.textContent = 'Đang lấy vị trí…';
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        localStorage.setItem(BG_STORE.coords, JSON.stringify({ lat: +pos.coords.latitude.toFixed(3), lon: +pos.coords.longitude.toFixed(3) }));
+        localStorage.removeItem(BG_STORE.cache);
+        toast('Đã lưu vị trí cho nền thời tiết');
+        applyBackground();
+        rerender();
+      },
+      () => { toast('Không lấy được vị trí; giữ nền theo giờ'); rerender(); },
+      { timeout: 9000, maximumAge: 3600000 }
+    );
+  };
+  document.getElementById('bg-close').onclick = closeBackgroundPanel;
+}
+function closeBackgroundPanel() {
+  const panel = document.getElementById('bg-panel');
+  if (panel) panel.remove();
+  const btn = document.getElementById('bg-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+  if (bgPanelOutside) { document.removeEventListener('click', bgPanelOutside); bgPanelOutside = null; }
+}
+function openBackgroundPanel() {
+  const existing = document.getElementById('bg-panel');
+  if (existing) { closeBackgroundPanel(); return; }
+  const host = document.querySelector('.topbar') || document.body;
+  host.insertAdjacentHTML('beforeend', backgroundPanelHtml());
+  const btn = document.getElementById('bg-btn');
+  if (btn) btn.setAttribute('aria-expanded', 'true');
+  bindBackgroundPanel();
+  bgPanelOutside = (e) => {
+    const p = document.getElementById('bg-panel');
+    if (p && !p.contains(e.target) && !(btn && btn.contains(e.target))) closeBackgroundPanel();
+  };
+  setTimeout(() => document.addEventListener('click', bgPanelOutside), 0);
+}
+
+/* ===================================================================
+   Curved dual-arc speedometer
+   =================================================================== */
+const SPEED_ARC_FRACTION = 240 / 360;
+function speedoArcLength(radius) { return +(2 * Math.PI * radius * SPEED_ARC_FRACTION).toFixed(2); }
+function speedoScale(value) {
+  const v = Math.max(0, Number(value) || 0);
+  const steps = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+  return steps.find(x => v <= x) || Math.ceil(v / 1000) * 1000;
+}
+function speedometerHtml(id = 'speedo', { label = 'Mbps', state = 'IDLE' } = {}) {
+  const outerR = 100, innerR = 82;
+  const outerLen = speedoArcLength(outerR);
+  const innerLen = speedoArcLength(innerR);
+  return `<div class="speedo" id="${esc(id)}" data-state="${esc(state)}" data-max="100">
+    <svg viewBox="0 0 260 200" role="img" aria-label="Đồng hồ tốc độ mạng">
+      <circle class="speedo-track" cx="130" cy="130" r="${outerR}" stroke-width="14" transform="rotate(150 130 130)" stroke-dasharray="${outerLen} 628.32"/>
+      <circle class="speedo-track" cx="130" cy="130" r="${innerR}" stroke-width="11" transform="rotate(150 130 130)" stroke-dasharray="${innerLen} 515.22"/>
+      <circle id="${esc(id)}-down" class="speedo-arc down" cx="130" cy="130" r="${outerR}" stroke-width="14" transform="rotate(150 130 130)" stroke-dasharray="${outerLen} 628.32" stroke-dashoffset="${outerLen}"/>
+      <circle id="${esc(id)}-up" class="speedo-arc up" cx="130" cy="130" r="${innerR}" stroke-width="11" transform="rotate(150 130 130)" stroke-dasharray="${innerLen} 515.22" stroke-dashoffset="${innerLen}"/>
+    </svg>
+    <div class="speedo-center">
+      <b id="${esc(id)}-value">0.0</b>
+      <span class="unit" id="${esc(id)}-unit">${esc(label)}</span>
+      <span class="subline" id="${esc(id)}-state">${esc(state)}</span>
+    </div>
+    <div class="speedo-legend">
+      <span><i class="legend-dot" style="background:var(--chart-a)"></i>Download <b id="${esc(id)}-legend-down">—</b></span>
+      <span><i class="legend-dot" style="background:var(--pink)"></i>Upload <b id="${esc(id)}-legend-up">—</b></span>
+      <span>Peak <b id="${esc(id)}-peak">—</b></span>
+    </div>
+  </div>`;
+}
+function setSpeedometer(id, { down = 0, up = 0, state = 'IDLE', primary = 'down', peak = null, average = null, note = '' } = {}) {
+  const rootEl = document.getElementById(id);
+  if (!rootEl) return;
+  const d = Math.max(0, Number(down) || 0);
+  const u = Math.max(0, Number(up) || 0);
+  const storedMax = Number(rootEl.dataset.max) || 100;
+  const nextMax = Math.max(storedMax, speedoScale(Math.max(d, u, storedMax === 100 ? 0 : 0)));
+  rootEl.dataset.max = String(nextMax);
+  const outerR = 100, innerR = 82;
+  const outerLen = speedoArcLength(outerR);
+  const innerLen = speedoArcLength(innerR);
+  const downArc = document.getElementById(`${id}-down`);
+  const upArc = document.getElementById(`${id}-up`);
+  if (downArc) downArc.style.strokeDashoffset = String(outerLen * (1 - Math.min(1, d / nextMax)));
+  if (upArc) upArc.style.strokeDashoffset = String(innerLen * (1 - Math.min(1, u / nextMax)));
+  rootEl.dataset.state = state;
+  const valueEl = document.getElementById(`${id}-value`);
+  const unitEl = document.getElementById(`${id}-unit`);
+  const stateEl = document.getElementById(`${id}-state`);
+  const val = primary === 'up' ? u : d;
+  if (valueEl) valueEl.textContent = Number(val).toFixed(val >= 100 ? 0 : 1);
+  if (unitEl) unitEl.textContent = `Mbps · ${primary === 'up' ? 'Upload' : 'Download'}`;
+  const states = {
+    IDLE: ['Sẵn sàng đo', 'Idle'], PREPARING: ['Đang chuẩn bị…', 'Preparing'],
+    READY: ['Đã sẵn sàng', 'Ready'], MEASURING: ['Đang đo…', 'Measuring'],
+    PING_TEST: ['Đang đo ping…', 'Measuring'], DOWNLOAD_TEST: ['Đang đo tải xuống…', 'Measuring'],
+    UPLOAD_TEST: ['Đang đo tải lên…', 'Measuring'], COMPLETED: ['Đo hoàn tất', 'Completed'],
+    FAILED: ['Đo thất bại', 'Failed'], INTERRUPTED: ['Đã dừng', 'Interrupted'],
+    LIVE: ['Tốc độ thực từ tunnel', 'Realtime']
+  };
+  const [vi, en] = states[state] || [state, state];
+  if (stateEl) stateEl.innerHTML = ['MEASURING', 'PING_TEST', 'DOWNLOAD_TEST', 'UPLOAD_TEST', 'PREPARING'].includes(state)
+    ? `<span class="measuring"><span class="spin-dot"></span>${esc(vi)}</span>`
+    : esc(note || vi);
+  const set = (suffix, v) => { const el = document.getElementById(`${id}-${suffix}`); if (el) el.textContent = v; };
+  set('legend-down', `${d.toFixed(d >= 100 ? 0 : 1)} Mbps`);
+  set('legend-up', `${u.toFixed(u >= 100 ? 0 : 1)} Mbps`);
+  set('peak', peak === null ? '—' : `${Number(peak).toFixed(Number(peak) >= 100 ? 0 : 1)} Mbps`);
+  if (average !== null) set('state', `${vi} · TB ${Number(average).toFixed(1)} Mbps`);
+}
+
+/* ===================================================================
+   Circular quota meter — colour is based on REMAINING quota.
+   =================================================================== */
+function quotaTone(used, quota, exhausted = false) {
+  const q = Number(quota || 0);
+  if (q <= 0) return 'unlimited';
+  const remaining = Math.max(0, q - Number(used || 0));
+  const pct = remaining / q * 100;
+  if (exhausted || pct <= 0) return 'red';
+  if (pct < 10) return 'red';
+  if (pct < 30) return 'orange';
+  if (pct < 50) return 'sky';
+  return 'mint';
+}
+function usageMeterHtml(id, { used = 0, quota = 0, available = true, expires = null, updated = null, exhausted = false } = {}) {
+  const q = Number(quota || 0);
+  const u = Number(used || 0);
+  const unlimited = q <= 0;
+  const usedPct = unlimited ? 100 : Math.min(100, Math.max(0, u / q * 100));
+  const remaining = unlimited ? 0 : Math.max(0, q - u);
+  const remainingPct = unlimited ? 0 : Math.max(0, remaining / q * 100);
+  const tone = quotaTone(u, q, exhausted);
+  const r = 76;
+  const circ = +(2 * Math.PI * r).toFixed(2);
+  const offset = circ * (1 - usedPct / 100);
+  const exhaustedNow = available !== false && !unlimited && (exhausted || remaining <= 0);
+  return `<div class="usage-meter" id="${esc(id)}" data-tone="${available === false ? 'unknown' : tone}">
+    <div class="usage-ring" data-tone="${available === false ? 'unknown' : tone}" role="img" aria-label="${!available ? 'Dung lượng chưa khả dụng' : unlimited ? 'Không giới hạn dung lượng' : `${Math.round(usedPct)}% đã dùng, còn ${Math.round(remainingPct)}%`}">
+      <svg viewBox="0 0 180 180" aria-hidden="true">
+        <circle class="usage-ring-track" cx="90" cy="90" r="${r}" stroke-width="14"/>
+        <circle class="usage-ring-arc" id="${esc(id)}-arc" cx="90" cy="90" r="${r}" stroke-width="14" stroke-dasharray="${circ}" stroke-dashoffset="${!available ? circ : unlimited ? circ * 0.25 : offset}"/>
+      </svg>
+      <div class="usage-ring-center">
+        <b id="${esc(id)}-pct">${!available ? '—' : unlimited ? '∞' : Math.round(usedPct) + '%'}</b>
+        <span id="${esc(id)}-label">${!available ? 'chưa có dữ liệu' : unlimited ? 'không giới hạn' : 'đã dùng'}</span>
+      </div>
+    </div>
+    <div>
+      <div class="usage-facts">
+        <div class="usage-fact"><span>Đã dùng</span><b id="${esc(id)}-used">${available === false ? '—' : gb(u)}</b></div>
+        <div class="usage-fact"><span>Tổng hạn mức</span><b id="${esc(id)}-total">${unlimited ? '∞' : gb(q)}</b></div>
+        <div class="usage-fact"><span>Còn lại</span><b id="${esc(id)}-remaining">${!available ? '—' : unlimited ? '∞' : gb(remaining)}</b></div>
+        <div class="usage-fact"><span>Còn lại (%)</span><b id="${esc(id)}-remaining-pct">${!available ? '—' : unlimited ? '∞' : Math.round(remainingPct) + '%'}</b></div>
+        <div class="usage-fact"><span>Hết hạn</span><b>${esc(expires || '—')}</b></div>
+        <div class="usage-fact"><span>Cập nhật</span><b id="${esc(id)}-updated">${updated ? esc(fmtClock(updated)) : '—'}</b></div>
+      </div>
+      <span class="usage-exhausted" id="${esc(id)}-exhausted"${exhaustedNow ? '' : ' hidden'}>${icon('alert')}Đã hết dung lượng — tài khoản bị tạm ngưng</span>
+    </div>
+  </div>`;
+}
+function updateUsageMeter(id, { used = 0, quota = 0, available = true, exhausted = false, updated = null } = {}) {
+  const rootEl = document.getElementById(id);
+  if (!rootEl) return;
+  const q = Number(quota || 0), u = Number(used || 0);
+  const unlimited = q <= 0;
+  const usedPct = unlimited ? 100 : Math.min(100, Math.max(0, u / q * 100));
+  const remaining = unlimited ? 0 : Math.max(0, q - u);
+  const remainingPct = unlimited ? 0 : Math.max(0, remaining / q * 100);
+  const tone = quotaTone(u, q, exhausted);
+  const arc = document.getElementById(`${id}-arc`);
+  const r = 76, circ = +(2 * Math.PI * r).toFixed(2);
+  if (arc) {
+    arc.style.strokeDashoffset = String(!available ? circ : unlimited ? circ * 0.25 : circ * (1 - usedPct / 100));
+  }
+  const set = (suffix, text) => { const el = document.getElementById(`${id}-${suffix}`); if (el) el.textContent = text; };
+  set('pct', !available ? '—' : unlimited ? '∞' : Math.round(usedPct) + '%');
+  set('label', !available ? 'chưa có dữ liệu' : unlimited ? 'không giới hạn' : exhausted || remaining <= 0 ? 'đã hết' : 'đã dùng');
+  set('used', available === false ? '—' : gb(u));
+  set('total', unlimited ? '∞' : gb(q));
+  set('remaining', !available ? '—' : unlimited ? '∞' : gb(remaining));
+  set('remaining-pct', !available ? '—' : unlimited ? '∞' : Math.round(remainingPct) + '%');
+  if (updated) set('updated', fmtClock(updated));
+  const exhaustedEl = document.getElementById(`${id}-exhausted`);
+  if (exhaustedEl) exhaustedEl.hidden = !available || unlimited || !(exhausted || remaining <= 0);
+  rootEl.dataset.tone = available === false ? 'unknown' : tone;
+  const ring = rootEl.querySelector('.usage-ring');
+  if (ring) {
+    ring.dataset.tone = available === false ? 'unknown' : tone;
+    ring.setAttribute('aria-label', !available ? 'Dung lượng chưa khả dụng' : unlimited ? 'Không giới hạn dung lượng' : `${Math.round(usedPct)}% đã dùng, còn ${Math.round(remainingPct)}%`);
+  }
+}
+
+function networkPathHtml(id) {
+  return `<div class="card network-path-card" id="${esc(id)}">
+    <div class="panel-head"><div><h2>Network Path</h2><p class="sub">Hop được đo từ cloud VPN server; không đại diện cho tuyến mạng của thiết bị.</p></div>
+      <button class="small" data-path-run>${icon('activity')}Đo đường đi</button></div>
+    <div class="path-toolbar">
+      <label class="filter-label" for="${esc(id)}-target">Đích đã cho phép</label><select id="${esc(id)}-target" data-path-target aria-label="Chọn đích Network Path"><option value="">Đích mặc định</option></select>
+      <span class="pill neutral" data-path-state role="status">Chưa đo</span>
+      <div class="segmented" role="group" aria-label="Kiểu hiển thị Network Path">
+        <button class="active" type="button" data-path-view="diagram" aria-pressed="true">${icon('network')}Sơ đồ</button>
+        <button type="button" data-path-view="list" aria-pressed="false">${icon('list')}Danh sách</button>
+      </div>
+    </div>
+    <div data-path-output>${emptyState('Chưa có dữ liệu đường đi', 'Chạy phép đo để lấy traceroute và probe TCP từ máy chủ.')}</div>
+    <p class="sub">Hop không phản hồi chỉ có nghĩa là không nhận được TTL response; không đồng nghĩa packet loss hay nghẽn mạng. Packet loss của từng hop không được cung cấp.</p>
+  </div>`;
+}
+function pathState(state) {
+  if (state === 'ok') return ['ok', 'Đã phản hồi'];
+  if (state === 'high_latency') return ['warn', 'Độ trễ cao'];
+  if (state === 'degraded') return ['warn', 'Chỉ số cần chú ý'];
+  if (state === 'no_response') return ['unknown', 'Không phản hồi'];
+  if (state === 'bad') return ['bad', 'Không hoạt động'];
+  return ['unknown', 'Chưa xác định'];
+}
+function renderNetworkPath(id, data, view, selected) {
+  const output = document.querySelector(`#${id} [data-path-output]`);
+  if (!output) return;
+  const hops = Array.isArray(data.hops) ? data.hops : [];
+  const destination = data.destination_probe || {};
+  const target = data.target || {};
+  const observed = data.observed_at ? new Date(data.observed_at).toLocaleString('vi-VN') : '—';
+  const nodes = [
+    { key: 'source', kind: 'Cloud VPN server', label: 'Điểm đo', address: data.vantage || 'server-side', latency: null, loss: null, state: 'ok', detail: 'Điểm khởi tạo traceroute trên hạ tầng máy chủ.' },
+    ...hops.map((hop, index) => ({
+      key: `hop-${index}`, kind: `Hop ${hop.hop}`, label: hop.responded ? 'Intermediate router' : 'Router không phản hồi',
+      address: hop.ip || (hop.ip_redacted ? 'IP nội bộ đã ẩn' : 'Không có IP phản hồi'), latency: hop.rtt_ms, loss: null,
+      state: hop.state === 'high_latency' ? 'high_latency' : hop.responded ? 'ok' : 'no_response',
+      detail: hop.ip_redacted ? 'Hop phản hồi nhưng địa chỉ IP nội bộ chỉ hiển thị cho quản trị viên.'
+        : hop.responded ? 'IP và RTT được trả về bởi traceroute.' : 'Không nhận được TTL response ở hop này; router vẫn có thể chuyển tiếp lưu lượng.'
+    })),
+    { key: 'destination', kind: 'Destination', label: target.host || 'Đích đã cấu hình',
+      address: target.ip ? `${target.ip}:${target.port || 443}` : 'Không có địa chỉ đích',
+      latency: destination.avg_ms, loss: destination.loss_pct,
+      state: !destination.reachable ? 'unknown'
+        : Number(destination.avg_ms) >= 150 ? 'high_latency'
+          : Number(destination.jitter_ms) >= 40 || Number(destination.loss_pct) >= 5 ? 'degraded' : 'ok',
+      detail: 'Độ trễ và tỷ lệ thất bại là phép đo TCP connect từ server; không phải phép đo packet loss ICMP.' }
+  ];
+  const row = (node, index, mode) => {
+    const [tone, label] = pathState(node.state);
+    const latency = node.latency == null ? 'Không khả dụng' : `${Number(node.latency).toFixed(2)} ms`;
+    const loss = node.loss == null ? 'Không đo' : `${Number(node.loss).toFixed(1)}% TCP probe thất bại`;
+    const glyph = node.key === 'source' ? 'server' : node.key === 'destination' ? 'globe' : 'route';
+    return mode === 'list'
+      ? `<button type="button" class="path-row" data-path-index="${index}" aria-pressed="${selected === index}">
+          <span class="hop-no">${node.key === 'source' ? 'S' : node.key === 'destination' ? 'D' : esc(hops[index - 1]?.hop ?? index)}</span>
+          <span><b>${icon(glyph)} ${esc(node.kind)} · ${esc(node.address)}</b><small>${esc(label)} · RTT ${esc(latency)} · Packet loss: không đo</small></span><span class="pill ${tone === 'unknown' ? 'neutral' : tone}">${esc(label)}</span></button>`
+      : `<button type="button" class="path-node" data-state="${tone}" data-active="${selected === index}" data-path-index="${index}" aria-pressed="${selected === index}">
+            <span class="path-node-icon">${icon(glyph)}</span><b>${esc(node.kind)}</b><small>${esc(node.address)}</small>
+          <span class="path-metric">${esc(latency)}</span><small>${esc(label)}</small></button>`;
+  };
+  const links = nodes.slice(0, -1).map((node, index) => {
+    const next = nodes[index + 1];
+    const state = next.state === 'high_latency' || next.state === 'degraded' ? 'warn' : next.state === 'no_response' || next.state === 'unknown' || node.state === 'no_response' ? 'unknown' : 'ok';
+    return `<span class="path-link" data-state="${state}" data-animate="${destination.reachable === true}" aria-hidden="true"></span>`;
+  }).join('');
+  const summary = data.summary || {};
+  const concern = summary.high_latency || Number(destination.jitter_ms) >= 40 || Number(destination.loss_pct) >= 5;
+  const selectedNode = nodes[selected] || nodes[0];
+  output.innerHTML = `<div class="path-summary">
+      <span class="pill ${concern ? 'warn' : destination.reachable ? 'ok' : 'neutral'}">${concern ? 'Cần chú ý' : destination.reachable ? 'Đích phản hồi' : 'Quan sát còn hạn chế'}</span>
+      <span>Đích ${esc(target.host || '—')} · ${esc(data.tool?.name || 'Traceroute không khả dụng')} · Cập nhật ${esc(observed)}</span>
+      <span>TCP avg ${destination.avg_ms == null ? '—' : `${Number(destination.avg_ms).toFixed(2)} ms`} · jitter ${destination.jitter_ms == null ? '—' : `${Number(destination.jitter_ms).toFixed(2)} ms`} · TCP probe thất bại ${destination.loss_pct == null ? '—' : `${Number(destination.loss_pct).toFixed(1)}%`}</span>
+    </div>
+    ${view === 'list' ? `<div class="path-list">${nodes.map((node, index) => row(node, index, 'list')).join('')}</div>`
+      : `<div class="path-canvas"><div class="path-track">${nodes.map((node, index) => row(node, index, 'diagram') + (index < nodes.length - 1 ? links.match(/<span class="path-link"[^>]*><\/span>/g)?.[index] || '' : '')).join('')}</div></div>`}
+    <div class="path-detail"><div><span>Node được chọn</span><b>${esc(selectedNode.kind)} · ${esc(selectedNode.address)}</b></div>
+      <div><span>Trạng thái</span><b>${esc(pathState(selectedNode.state)[1])}</b></div>
+      <div><span>Độ trễ</span><b>${selectedNode.latency == null ? 'Không khả dụng' : `${Number(selectedNode.latency).toFixed(2)} ms`}</b></div>
+      <div><span>Packet loss</span><b>${selectedNode.loss == null ? 'Không đo' : 'Không được suy ra từ TCP connect'}</b></div>
+      <div><span>Thời điểm đo</span><b>${esc(observed)}</b></div></div>
+    <p class="sub">${esc(selectedNode.detail)} ${hops.length ? `${hops.length} hop thực được trả về.` : 'Không có hop trung gian được xác nhận; topology không được dựng thay thế.'}</p>
+    ${(data.limitations || []).length ? `<ul class="path-limitations">${data.limitations.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
+  output.querySelectorAll('[data-path-index]').forEach((button) => {
+    button.onclick = () => renderNetworkPath(id, data, view, Number(button.dataset.pathIndex));
+  });
+}
+function bindNetworkPath(id) {
+  const rootEl = document.getElementById(id);
+  if (!rootEl) return;
+  let result = null;
+  let view = 'diagram';
+  const run = rootEl.querySelector('[data-path-run]');
+  const state = rootEl.querySelector('[data-path-state]');
+  const output = rootEl.querySelector('[data-path-output]');
+  const target = rootEl.querySelector('[data-path-target]');
+  if (target) target.onchange = () => {
+    result = null;
+    if (state) { state.textContent = 'Chưa đo đích này'; state.className = 'pill neutral'; }
+    if (output) output.innerHTML = emptyState('Đích đã thay đổi', 'Chạy phép đo để lấy dữ liệu mới cho destination này.');
+  };
+  rootEl.querySelectorAll('[data-path-view]').forEach((button) => button.onclick = () => {
+    view = button.dataset.pathView;
+    rootEl.querySelectorAll('[data-path-view]').forEach((item) => {
+      const active = item === button;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-pressed', String(active));
+    });
+    if (result) renderNetworkPath(id, result, view, 0);
+  });
+  run.onclick = async () => {
+    run.disabled = true;
+    rootEl.setAttribute('aria-busy', 'true');
+    if (state) { state.textContent = 'Đang đo'; state.className = 'pill warn'; }
+    if (output) output.innerHTML = skeleton(3);
+    try {
+      const query = target?.value ? `?target=${encodeURIComponent(target.value)}` : '';
+      result = await api(`/api/network/path${query}`, {}, false, 35000);
+      if (!result.ok) throw new Error(result.note || result.error || 'Không đo được đường đi');
+      if (target && Array.isArray(result.targets)) {
+        const selected = result.target?.host || target.value;
+        target.innerHTML = `<option value="">Đích mặc định</option>${result.targets.map((item) =>
+          `<option value="${esc(item.id)}">${esc(item.label)} · ${esc(item.host)}</option>`).join('')}`;
+        target.value = result.targets.some((item) => item.id === selected) ? selected : '';
+      }
+      if (state) { state.textContent = 'Đã cập nhật'; state.className = 'pill ok'; }
+      renderNetworkPath(id, result, view, 0);
+    } catch (error) {
+      result = null;
+      if (state) { state.textContent = 'Không đo được'; state.className = 'pill bad'; }
+      if (output) output.innerHTML = errorState(error.message);
+      const retry = output?.querySelector('#retry-load');
+      if (retry) retry.onclick = () => run.click();
+    } finally {
+      rootEl.removeAttribute('aria-busy');
+      run.disabled = false;
+    }
+  };
+}
+
+function gaugeHtml() { return speedometerHtml('speedo'); }
+function setGauge(mbps) { setSpeedometer('speedo', { down: mbps, up: 0, state: 'DOWNLOAD_TEST', primary: 'down' }); }
 
 function liveChart(id, labels) {
   const el = document.getElementById(id);
@@ -729,7 +1266,9 @@ async function connection() {
       : s.state === 'reconnecting' ? 'warn' : 'info';
     return `<div class="conn-state" data-state="${esc(s.state)}"><span class="state-dot"></span>
       <b>${esc(s.label)}</b><span class="pill ${cls}">${s.verified ? 'đã kiểm chứng' : 'chưa kiểm chứng'}</span>
-      ${s.cause ? `<span class="sub">${esc(s.cause)}</span>` : ''}</div>`;
+      ${s.health_state ? `<span class="pill neutral" title="Trạng thái theo từng tín hiệu">${esc(s.health_state)}</span>` : ''}
+      ${s.cause ? `<span class="sub">${esc(s.cause)}</span>` : ''}
+      ${s.timestamp ? `<span class="sub" title="Thời điểm kiểm tra">${esc(s.timestamp.slice(11, 19))} UTC</span>` : ''}</div>`;
   }
   function fieldRow(key, opts = {}) {
     const meta = model.FIELD_META.find((f) => f.key === key) || { label: labelFor(key), type: 'host' };
@@ -884,7 +1423,7 @@ async function connection() {
     let attempt = 0;
     let timer = null;
     function schedule() {
-      const delay = cs.nextBackoff(attempt, { baseMs: 1000, capMs: 30000, maxAttempts: 5 });
+      const delay = cs.nextBackoff(attempt, { baseMs: 1000, capMs: 30000, maxAttempts: 8, jitter: 0.2 });
       if (delay === null) { toast('Đã đạt giới hạn thử lại; kiểm tra lại mạng'); return; }
       clearTimeout(timer);
       timer = setTimeout(async () => {
@@ -943,9 +1482,8 @@ async function friendView() {
         <div class="metric"><span class="metric-label">${icon('upload')}Upload</span><b class="metric-value" id="ov-up">${rateText(l.up_bps, l.rate_available !== false)}</b><span class="metric-foot">Tốc độ thực đo</span></div>
         <div class="metric" data-tone="${q > 0 && pct >= 90 ? 'bad' : q > 0 && pct >= 75 ? 'warn' : 'ok'}"><span class="metric-label">${icon('check')}Còn lại</span><b class="metric-value" id="ov-remaining">${!available ? '—' : q > 0 ? gb(l.remaining_bytes) : '∞'}</b><span class="metric-foot">Hạn mức tài khoản</span></div>
       </div>
-      <div class="card"><div class="panel-head"><div><h2>Hạn mức</h2><p class="sub">Cập nhật trực tiếp từ bộ đếm của máy chủ.</p></div><span class="pill ${pct >= 90 ? 'bad' : pct >= 75 ? 'warn' : 'neutral'}">${q > 0 ? Math.round(pct) + '% đã dùng' : 'Không giới hạn'}</span></div>
-      <div class="quota-line"><span>Đã dùng <b>${bytesText(l.used_bytes, available)}</b></span><span class="sub">${q > 0 ? gb(q) : '∞'}</span></div>
-      <div class="progress"><div class="progress-fill ${pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : ''}" id="ov-fill" style="width:${pct}%"></div></div></div>
+      <div class="card"><div class="panel-head"><div><h2>Hạn mức</h2><p class="sub">Cập nhật trực tiếp từ bộ đếm của máy chủ; màu theo dung lượng còn lại.</p></div></div>
+        ${usageMeterHtml('overview-quota', { used: l.used_bytes, quota: q, available, expires: u.user.expires_at, updated: l.updated_at || l.ts, exhausted: u.user.exhausted })}</div>
       <div class="card chart-card"><div class="panel-head"><div><h2>Tín hiệu tốc độ trực tiếp</h2><p class="sub" id="ov-updated">Cập nhật —</p></div>
         <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>Download</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>Upload</span></div></div>
         <div class="chart-wrap"><canvas id="live-speed-chart" height="140"></canvas></div>
@@ -961,9 +1499,9 @@ async function friendView() {
           const l = fallback ? d : d.live;
           if (!l) return;
           const available = l.data_available !== false;
-          const quota = Number((fallback ? d.quota_bytes : d.account?.quota_bytes) || q || 0);
+          const quotaValue = fallback ? d.quota_bytes : d.account?.quota_bytes;
+          const quota = Number(quotaValue ?? q ?? 0);
           const used = Number(l.used_bytes || 0);
-          const p = available && quota > 0 ? Math.min(100, used / quota * 100) : 0;
           const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
           set('ov-used', bytesText(l.used_bytes, available));
           set('ov-down', rateText(l.down_bps, l.rate_available !== false));
@@ -972,8 +1510,8 @@ async function friendView() {
           set('ov-quota-total', quota > 0 ? gb(quota) : '∞');
           set('ov-quota-label', quota > 0 ? 'Có giới hạn' : 'Không giới hạn');
           set('ov-updated', 'Cập nhật ' + (ts ? fmtClock(ts) : '—'));
-          const fill = document.getElementById('ov-fill');
-          if (fill) { fill.style.width = p + '%'; fill.className = 'progress-fill' + (p >= 90 ? ' danger' : p >= 75 ? ' warn' : ''); }
+          updateUsageMeter('overview-quota', { used, quota, available, updated: ts,
+            exhausted: l.exhausted === true || l.account?.exhausted === true });
           const st = document.getElementById('ov-status');
           if (st) {
             const cs = l.connection_state;
@@ -1002,14 +1540,16 @@ async function friendView() {
     const srcRows = (s.by_source || []).map(x => `<tr><td class="mono">${esc(x.source)}</td><td>${gb(x.up)}</td><td>${gb(x.down)}</td><td>${gb(x.overhead || 0)}</td></tr>`).join('');
     const accountTotal = Number(s.used_upload || 0) + Number(s.used_download || 0);
     const drift = Number(s.ledger?.account_total || accountTotal) - Number(s.ledger?.measured_all_time?.total || 0);
-    return { html: `<div class="card"><h2>Dung lượng thực đo</h2>
+    const quota = Number(s.quota_bytes ?? u.usage?.quota_bytes ?? 0);
+    const usageAvailable = Number.isFinite(Number(s.used_upload)) && Number.isFinite(Number(s.used_download));
+    return { html: `<div class="card"><div class="panel-head"><div><h2>Dung lượng thực đo</h2><p class="sub">Quota còn lại và dữ liệu sử dụng được lấy từ bộ đếm tài khoản.</p></div></div>
+      ${usageMeterHtml('history-quota', { used: accountTotal, quota, available: usageAvailable,
+        expires: u.usage?.expires_at, updated: s.sampled_at, exhausted: u.usage?.exhausted })}
       <div class="live-grid six">
-        <div class="live-item"><span>Đã dùng (quota)</span><b>${gb(accountTotal)}</b></div>
         <div class="live-item"><span>Tổng 30 ngày</span><b>${gb(t.total)}</b></div>
         <div class="live-item"><span>Upload 30 ngày</span><b>${gb(t.up)}</b></div>
         <div class="live-item"><span>Download 30 ngày</span><b>${gb(t.down)}</b></div>
         <div class="live-item"><span>Overhead 30 ngày</span><b>${bytesText(t.overhead, s.ledger ? true : false)}</b></div>
-        <div class="live-item"><span>Quota</span><b>${Number(s.quota_bytes || 0) > 0 ? gb(s.quota_bytes) : '∞'}</b></div>
       </div>
       <p class="sub">${esc(s.scope || '')}. Đã dùng (quota) = Upload + Download thực đo, là số mà hệ thống giới hạn dùng. Các số "30 ngày" chỉ tính trong cửa sổ đã chọn. Đây là byte quan sát tại VPN interface, không phải hoá đơn Viettel.</p>
       ${drift > 0 ? `<p class="sub warn-note">Chênh đối soát ${gb(drift)} giữa bộ đếm quota và bản ghi lịch sử (${(s.sessions || []).length} phiên gần đây). Số liệu hiển thị lấy bộ đếm quota; không tự sửa dữ liệu lịch sử.</p>` : ''}
@@ -1037,15 +1577,19 @@ async function friendView() {
       <p class="sub">Đo tới endpoint của TikTunnel bằng dữ liệu thật. Không dùng số liệu ngẫu nhiên, không dùng tốc độ VPS thay cho thiết bị.</p>
       <div class="mode-row"><button class="mode active" data-mode="vpn">VPN (mặc định)</button><button class="mode" data-mode="direct">Direct</button></div>
       <p class="sub warn-note" id="mode-note">VPN: kết quả chỉ gắn nhãn VPN khi bạn đã bật Shadowrocket. Máy chủ không xác minh được trạng thái tunnel qua HTTP.</p>
-      ${gaugeHtml()}
+      ${speedometerHtml('speedo', { state: 'IDLE' })}
       <div class="live-grid six">
         <div class="live-item"><span>Ping</span><b id="t-ping">—</b></div>
         <div class="live-item"><span>Jitter</span><b id="t-jitter">—</b></div>
         <div class="live-item"><span>Packet loss</span><b id="t-loss">—</b></div>
         <div class="live-item"><span>Download</span><b id="t-down">—</b></div>
         <div class="live-item"><span>Upload</span><b id="t-up">—</b></div>
+        <div class="live-item"><span>Peak trong phiên</span><b id="t-peak">—</b></div>
+        <div class="live-item"><span>Trung bình</span><b id="t-avg">—</b></div>
+        <div class="live-item"><span>Đo lúc</span><b id="t-time">—</b></div>
         <div class="live-item"><span>Thời gian / Server</span><b id="t-meta">—</b></div>
       </div>
+      <p class="sub">Realtime throughput, kết quả speed test và lịch sử là ba nguồn khác nhau; số ở đồng hồ này chỉ là kết quả bài đo hiện tại, không dùng làm tốc độ realtime.</p>
       <div class="chart-wrap"><canvas id="speed-chart" height="120"></canvas></div>
       <div class="row"><button id="test-start">START TEST</button><button class="ghost" id="test-stop" disabled>STOP TEST</button><button class="ghost" id="test-again" disabled>TEST AGAIN</button></div>
       <p class="sub" id="test-bytes">Dữ liệu sẽ dùng: ~7.5 MB (6 MB tải + 1.5 MB gửi, gồm chunk khởi động)</p>
@@ -1059,9 +1603,18 @@ async function friendView() {
     const start = document.getElementById('test-start');
     const stop = document.getElementById('test-stop');
     const again = document.getElementById('test-again');
-    if (start) start.disabled = !['IDLE', 'FAILED', 'COMPLETED'].includes(s);
-    if (stop) stop.disabled = !['PING_TEST', 'DOWNLOAD_TEST', 'UPLOAD_TEST', 'READY'].includes(s);
+    if (start) start.disabled = !['IDLE', 'FAILED', 'COMPLETED', 'INTERRUPTED'].includes(s);
+    if (stop) stop.disabled = !['PING_TEST', 'DOWNLOAD_TEST', 'UPLOAD_TEST', 'READY', 'MEASURING', 'PREPARING'].includes(s);
     if (again) again.disabled = s !== 'COMPLETED';
+    const root = document.getElementById('speedo');
+    if (root) root.dataset.state = s;
+    const stateEl = document.getElementById('speedo-state');
+    if (stateEl && !/Đang đo|Đang chuẩn bị/.test(stateEl.textContent)) {
+      const map = { IDLE: 'Sẵn sàng đo', PREPARING: 'Đang chuẩn bị…', READY: 'Đã sẵn sàng',
+        PING_TEST: 'Đang đo ping…', DOWNLOAD_TEST: 'Đang đo tải xuống…', UPLOAD_TEST: 'Đang đo tải lên…',
+        COMPLETED: 'Đo hoàn tất', FAILED: 'Đo thất bại', INTERRUPTED: 'Đã dừng' };
+      stateEl.textContent = map[s] || s;
+    }
   }
   function bindSpeedTest() {
     let mode = 'vpn';
@@ -1105,9 +1658,10 @@ async function friendView() {
     speed.abort = new AbortController();
     const signal = speed.abort.signal;
     speed.history = [];
-    setGauge(0, true);
-    for (const id of ['t-ping', 't-jitter', 't-loss', 't-down', 't-up', 't-meta']) {
-      document.getElementById(id).textContent = '—';
+    speed.peak = 0;
+    setSpeedometer('speedo', { down: 0, up: 0, state: 'PREPARING', primary: 'down' });
+    for (const id of ['t-ping', 't-jitter', 't-loss', 't-down', 't-up', 't-peak', 't-avg', 't-time', 't-meta']) {
+      const el = document.getElementById(id); if (el) el.textContent = '—';
     }
     let bytesUsed = 0, pingMs = 0, jitterMs = 0, loss = 0, down = 0, up = 0;
     const started = performance.now();
@@ -1149,8 +1703,10 @@ async function friendView() {
         if (i === 0) continue;
         downRates.push(buf.byteLength * 8 / dt / 1e6);
         down = median(downRates);
-        setGauge(down, true);
+        speed.peak = Math.max(speed.peak || 0, down, up);
+        setSpeedometer('speedo', { down, up, state: 'DOWNLOAD_TEST', primary: 'down', peak: speed.peak });
         document.getElementById('t-down').textContent = down.toFixed(1) + ' Mbps';
+        document.getElementById('t-peak').textContent = (speed.peak || 0).toFixed(1) + ' Mbps';
         pushChart(down, up);
       }
       if (signal.aborted) throw new Error('aborted');
@@ -1173,14 +1729,20 @@ async function friendView() {
         if (i === 0) continue;
         upRates.push(chunk.byteLength * 8 / dt / 1e6);
         up = median(upRates);
-        setGauge(up, true);
+        speed.peak = Math.max(speed.peak || 0, down, up);
+        setSpeedometer('speedo', { down, up, state: 'UPLOAD_TEST', primary: 'up', peak: speed.peak });
         document.getElementById('t-up').textContent = up.toFixed(1) + ' Mbps';
+        document.getElementById('t-peak').textContent = (speed.peak || 0).toFixed(1) + ' Mbps';
         pushChart(down, up);
       }
       if (signal.aborted) throw new Error('aborted');
       up = median(upRates);
       const duration = (performance.now() - started) / 1000;
+      const avg = (Number(down || 0) + Number(up || 0)) / 2;
+      document.getElementById('t-avg').textContent = avg.toFixed(1) + ' Mbps';
+      document.getElementById('t-time').textContent = new Date().toLocaleTimeString('vi-VN', { hour12: false });
       document.getElementById('t-meta').textContent = duration.toFixed(1) + ' s / TikTunnel';
+      setSpeedometer('speedo', { down, up, state: 'COMPLETED', primary: 'down', peak: speed.peak, average: avg });
       document.getElementById('test-bytes').textContent = `Đã dùng ${gb(bytesUsed)} cho bài test này (tải ${gb(downBytes)}, gửi ${gb(upBytes)}).`;
       try {
         await api('/api/friend/speedtest', { method: 'POST', body: JSON.stringify({ mode, verified: false,
@@ -1191,8 +1753,14 @@ async function friendView() {
       setTestState('COMPLETED');
       toast('Hoàn tất đo tốc độ');
     } catch (e) {
-      if (e.message !== 'aborted') { setTestState('FAILED'); toast('Lỗi: ' + e.message); }
-      else setGauge(0, true);
+      if (e.message !== 'aborted') {
+        setTestState('FAILED');
+        setSpeedometer('speedo', { down: 0, up: 0, state: 'FAILED', primary: 'down' });
+        toast('Lỗi: ' + e.message);
+      } else {
+        setTestState('INTERRUPTED');
+        setSpeedometer('speedo', { down: 0, up: 0, state: 'INTERRUPTED', primary: 'down' });
+      }
     }
   }
 
@@ -1660,7 +2228,8 @@ async function friendView() {
         <div class="flow-item"><span><b>WS upgrade</b><small>Đo từ public endpoint</small></span>
           <span class="flow-dir">${esc(ep.ws_upgrade?.state || 'unknown')}</span>
           <span><b>Lưu lượng quan sát</b><small>${esc(status.last_traffic_at || 'chưa có mẫu')}</small></span></div>
-      </div></div>` };
+      </div></div>${networkPathHtml('friend-network-path')}`,
+      after: () => bindNetworkPath('friend-network-path') };
   }
 
   async function trafficAnalytics() {
@@ -1904,6 +2473,100 @@ async function adminView() {
         };
       } };
   }
+  async function liveUsers() {
+    const state = { query: '', status: 'all', page: 1, includePrivileged: false };
+    const params = () => {
+      const p = new URLSearchParams({ q: state.query, status: state.status, page: String(state.page), page_size: '20' });
+      if (state.includePrivileged) p.set('include_privileged', '1');
+      return p;
+    };
+    const initial = await api(`/api/admin/live-users?${params()}`);
+    const statusLabels = { online: 'Online', idle: 'Idle', offline: 'Offline', unknown: 'Unknown' };
+    const age = (seconds) => {
+      if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) return '—';
+      const total = Math.max(0, Math.floor(Number(seconds)));
+      const hours = Math.floor(total / 3600);
+      const minutes = Math.floor((total % 3600) / 60);
+      return hours ? `${hours} giờ ${minutes} phút` : `${minutes} phút`;
+    };
+    const rowHtml = (user) => {
+      const status = ['online', 'idle', 'offline', 'unknown'].includes(user.status) ? user.status : 'unknown';
+      const display = user.display_name || (user.privileged ? 'Administrator' : user.username) || '—';
+      const bytes = user.privileged ? 'Không hiển thị' : `${gb(user.session_bytes?.up || 0)} up · ${gb(user.session_bytes?.down || 0)} down`;
+      const sessions = user.privileged ? '—' : `${Number(user.active_sessions || 0)} phiên · ${Number(user.active_tunnels || 0)} tunnel`;
+      const server = user.server || (user.server_note ? 'Chưa có dữ liệu server' : '—');
+      const connected = user.connected_at ? new Date(user.connected_at).toLocaleString('vi-VN') : '—';
+      const lastTraffic = user.last_traffic_at ? new Date(user.last_traffic_at).toLocaleString('vi-VN') : 'Chưa ghi nhận';
+      return `<tr><td><b>${esc(display)}</b><br><span class="sub">${esc(user.username || 'Thông tin ẩn')} · ${esc(user.account_type || '—')}</span></td>
+        <td><span class="status-badge" data-status="${status}"><i class="live-dot ${status}"></i>${statusLabels[status]}</span></td>
+        <td>${esc(user.role || 'Friend')}<br><span class="sub">${esc(sessions)}</span></td>
+        <td>${esc(connected)}<br><span class="sub">Hoạt động ${age(user.uptime_seconds)}</span></td>
+        <td>${esc(bytes)}<br><span class="sub">Traffic gần nhất: ${esc(lastTraffic)}</span></td>
+        <td>${esc(server)}</td></tr>`;
+    };
+    const countHtml = (data) => Object.entries(data.counts || {}).map(([key, value]) =>
+      `<div class="live-stat"><span><i class="live-dot ${key}"></i>${key === 'all' ? 'Tất cả' : statusLabels[key] || key}</span><b>${Number(value || 0)}</b></div>`).join('');
+    return { html: `${pageHead('Access control', 'Người dùng trực tuyến',
+      'Trạng thái dựa trên heartbeat, session VPN và traffic quan sát được; đăng nhập trước đó không được xem là online.',
+      `<span class="live-updated"><i class="live-dot"></i><span id="live-users-updated">Cập nhật ${esc(new Date(initial.updated_at).toLocaleTimeString('vi-VN'))}</span></span>`)}
+      <div class="live-cards" id="live-user-counts">${countHtml(initial)}</div>
+      <div class="card"><div class="toolbar">
+        <label class="search" for="live-user-search">${icon('search')}<input id="live-user-search" type="search" autocomplete="off" placeholder="Tìm tài khoản" aria-label="Tìm tài khoản đang hoạt động"></label>
+        <label class="filter-label" for="live-user-status">Trạng thái</label><select id="live-user-status">
+          <option value="all">Tất cả trạng thái</option><option value="online">Online</option><option value="idle">Idle</option><option value="offline">Offline</option><option value="unknown">Unknown</option>
+        </select>
+        <label class="check"><input type="checkbox" id="live-user-privileged"> Hiện nhãn tài khoản đặc quyền</label>
+        <button class="ghost small" id="live-user-refresh" aria-label="Làm mới danh sách">${icon('refresh')}Làm mới</button>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>Tài khoản</th><th>Trạng thái</th><th>Vai trò / phiên</th><th>Kết nối</th><th>Dữ liệu phiên</th><th>Server</th></tr></thead>
+        <tbody id="live-user-rows">${initial.users.map(rowHtml).join('') || '<tr><td colspan="6">Chưa có tài khoản phù hợp.</td></tr>'}</tbody></table></div>
+      <div class="pager"><span id="live-user-page">${initial.total ? `${(initial.page - 1) * initial.page_size + 1}–${Math.min(initial.page * initial.page_size, initial.total)} / ${initial.total}` : '0 / 0'}</span>
+        <div class="row"><button class="ghost small" id="live-user-prev" aria-label="Trang trước">Trước</button><button class="ghost small" id="live-user-next" aria-label="Trang sau">Sau</button></div></div>
+      <p class="sub">Email, token, UUID và thông tin xác thực không được trả trong danh sách này. Server theo từng phiên chưa được backend ghi nhận thì hiển thị chưa có dữ liệu.</p></div>`,
+      after: () => {
+        const search = document.getElementById('live-user-search');
+        const filter = document.getElementById('live-user-status');
+        const privileged = document.getElementById('live-user-privileged');
+        const prev = document.getElementById('live-user-prev');
+        const next = document.getElementById('live-user-next');
+        let timer = null;
+        let poll = null;
+        let busy = false;
+        const paint = (data) => {
+          const rows = document.getElementById('live-user-rows');
+          if (!rows) return;
+          rows.innerHTML = data.users.map(rowHtml).join('') || '<tr><td colspan="6">Chưa có tài khoản phù hợp.</td></tr>';
+          const counts = document.getElementById('live-user-counts');
+          if (counts) counts.innerHTML = countHtml(data);
+          const page = document.getElementById('live-user-page');
+          if (page) page.textContent = data.total ? `${(data.page - 1) * data.page_size + 1}–${Math.min(data.page * data.page_size, data.total)} / ${data.total}` : '0 / 0';
+          if (prev) prev.disabled = data.page <= 1;
+          if (next) next.disabled = data.page >= data.pages;
+          const updated = document.getElementById('live-users-updated');
+          if (updated) updated.textContent = `Cập nhật ${new Date(data.updated_at).toLocaleTimeString('vi-VN')}`;
+        };
+        const load = async () => {
+          if (busy || !document.getElementById('live-user-rows')) return;
+          busy = true;
+          try { paint(await api(`/api/admin/live-users?${params()}`)); }
+          catch (error) { toast(`Không thể cập nhật danh sách: ${error.message}`); }
+          finally { busy = false; }
+        };
+        search.oninput = () => {
+          state.query = search.value.trim(); state.page = 1;
+          clearTimeout(timer); timer = setTimeout(load, 300);
+        };
+        filter.onchange = () => { state.status = filter.value; state.page = 1; load(); };
+        privileged.onchange = () => { state.includePrivileged = privileged.checked; state.page = 1; load(); };
+        document.getElementById('live-user-refresh').onclick = load;
+        prev.onclick = () => { if (state.page > 1) { state.page--; load(); } };
+        next.onclick = () => { state.page++; load(); };
+        prev.disabled = initial.page <= 1;
+        next.disabled = initial.page >= initial.pages;
+        poll = setInterval(load, 15000);
+        panelCleanup = () => { clearTimeout(timer); clearInterval(poll); };
+      } };
+  }
   async function quota() {
     return { html: `<div class="card"><h2>Quota Management</h2><p class="sub">Mặc định mới là ∞. Dùng <b>Reset (0 = unlimited)</b> để bỏ giới hạn cho từng tài khoản.</p><form id="quota"><label>User ID</label><input id="qid" type="number" min="1" required>
       <div class="row"><div style="flex:1"><label>Action</label><select id="qact"><option value="set">Set</option><option value="add">Add</option><option value="reduce">Reduce</option><option value="reset">Reset (0 = unlimited)</option></select></div>
@@ -1948,13 +2611,15 @@ async function adminView() {
            <span class="pill ${vpn.watchdog ? 'ok' : 'warn'}" id="vpn-wd">watchdog ${vpn.watchdog ? 'up' : 'off'}</span>
            <span class="pill ${vpn.public_endpoint?.private_host ? 'bad' : 'ok'}" id="vpn-ep">${vpn.public_endpoint?.private_host ? 'endpoint localhost/LAN' : 'endpoint public'}</span></div>
         ${vpn.public_endpoint?.private_host ? `<p class="sub warn-note">Endpoint đang là localhost/LAN. Client iOS bên ngoài không kết nối được; hãy đặt SERVER_HOST thành hostname public của VPS trước khi deploy, hoặc bật TIKTUNNEL_REQUIRE_PUBLIC_ENDPOINT=1 để chặn xuất cấu hình.</p>` : ''}
-        <p class="sub">Website này quản lý VPN Core chạy trên cùng VPS. Start/Stop/Restart dùng các script có sẵn; không đụng SSH, firewall hay cấu hình mạng.</p>
-        <div class="row" style="margin-top:10px"><button class="small" data-vpn-action="status">Trạng thái</button>
-          <button class="ghost small" data-vpn-action="health">Health</button>
-          <button class="ghost small" data-vpn-action="start">Start</button>
-          <button class="ghost small" data-vpn-action="stop">Stop</button>
-          <button class="ghost small" data-vpn-action="restart">Restart</button></div>
-        <pre id="vpn-action-result" class="mono" style="white-space:pre-wrap;margin-top:10px">Chưa có thao tác.</pre></div>
+        ${vpn.dev_controls === true && vpn.public_endpoint?.private_host
+          ? `<p class="sub">Chế độ development/private endpoint: thao tác điều khiển chỉ gọi các script cục bộ đã allowlist; không đụng SSH, firewall hay cấu hình mạng.</p>
+            <div class="row" style="margin-top:10px"><button class="small" data-vpn-action="status">Trạng thái</button>
+              <button class="ghost small" data-vpn-action="health">Health</button>
+              <button class="ghost small" data-vpn-action="start">Start</button>
+              <button class="ghost small" data-vpn-action="stop">Stop</button>
+              <button class="ghost small" data-vpn-action="restart">Restart</button></div>
+            <pre id="vpn-action-result" class="mono" style="white-space:pre-wrap;margin-top:10px">Chưa có thao tác.</pre>`
+          : `<p class="sub">Production dùng public cloud endpoint. Trang này chỉ giám sát trạng thái; thao tác vòng đời server cần thực hiện qua control plane hạ tầng, không khởi chạy VPN core từ giao diện website.</p>`}</div>
       <div class="card chart-card"><div class="live-head"><h2>Tín hiệu tốc độ máy chủ</h2><span class="sub" id="mon-updated">Cập nhật —</span>
         <div class="chart-legend"><span><i class="legend-dot" style="background:var(--chart-a)"></i>Download</span><span><i class="legend-dot" style="background:var(--chart-b)"></i>Upload</span></div></div>
       <div class="chart-wrap"><canvas id="monitor-speed-chart" height="140"></canvas></div>
@@ -2299,7 +2964,8 @@ async function adminView() {
         ${node('sing-box VMess', 'inbound TCP + WebSocket', vpn.vpn_core?.sing_box ? 'running' : 'stopped', vpn.vpn_core?.sing_box ? 'ok' : 'bad', 'server')}
         <div class="node-link">${icon('arrow')} client → TLS/TCP → port-mux → VMess inbound → direct</div>
       </div><div class="subhead"><h2>Connection relationships</h2></div><div class="flow-list">${probes || emptyState('Chưa cấu hình probe')}</div>
-      ${note(n.note || '')}</div>` };
+      ${note(n.note || '')}</div>${networkPathHtml('admin-network-path')}`,
+      after: () => bindNetworkPath('admin-network-path') };
   }
 
   async function trafficAnalyticsAdmin() {
@@ -2381,7 +3047,7 @@ async function adminView() {
         'Chưa có sự kiện bảo mật')}</div>` };
   }
 
-  const adminBuilders = { 'Overview': overview, 'Users': users, 'Quota': quota, 'Devices': devices, 'Logs': logs,
+  const adminBuilders = { 'Overview': overview, 'Users': users, 'Live Users': liveUsers, 'Quota': quota, 'Devices': devices, 'Logs': logs,
     'Monitoring': monitoring, 'Network': network, 'Diagnostics': diagnosticsTab, 'Research': researchAdmin, 'Security': security, 'Experimental': experimentalAdmin, 'Wrapper': wrapperAdmin, 'Settings': settings,
     'Network Map': networkMapAdmin, 'Traffic Analytics': trafficAnalyticsAdmin, 'Audit': auditAdmin };
   mount('Admin', adminBuilders, 'Overview');
@@ -2389,6 +3055,7 @@ async function adminView() {
 
 async function boot() {
   window.__tiktunnelBooted = true;
+  initBackground();
   const btn = document.getElementById('boot-retry');
   if (btn) btn.onclick = () => { root.innerHTML = '<div class="center"><div class="spinner"></div><p>Đang tải…</p></div>'; boot(); };
   try {

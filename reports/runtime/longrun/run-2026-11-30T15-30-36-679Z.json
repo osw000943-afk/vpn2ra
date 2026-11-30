@@ -1,0 +1,530 @@
+{
+  "generated_at": "2026-11-30T15:20:19.916Z",
+  "duration_minutes": 10,
+  "idle_minutes": 0,
+  "public_endpoint": "127.0.0.1:23952",
+  "samples": [
+    {
+      "at": "2026-11-30T15:20:21.613Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.036081,
+      "error": "",
+      "api_rss_kb": 55792,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 44,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:20:52.377Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.027721,
+      "error": "",
+      "api_rss_kb": 55812,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 46,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:21:23.135Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.039052,
+      "error": "",
+      "api_rss_kb": 55832,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 48,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:21:53.879Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.026889,
+      "error": "",
+      "api_rss_kb": 55832,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 50,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:22:24.635Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.031001,
+      "error": "",
+      "api_rss_kb": 55848,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 52,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:22:55.424Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.037912,
+      "error": "",
+      "api_rss_kb": 55928,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 54,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:23:26.218Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.039337,
+      "error": "",
+      "api_rss_kb": 56100,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 56,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:23:56.959Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.02745,
+      "error": "",
+      "api_rss_kb": 56272,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 58,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:24:27.723Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.048149,
+      "error": "",
+      "api_rss_kb": 56468,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 60,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:24:58.472Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.030639,
+      "error": "",
+      "api_rss_kb": 56612,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 62,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:25:29.215Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.0429,
+      "error": "",
+      "api_rss_kb": 56612,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 64,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:25:59.945Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.028393,
+      "error": "",
+      "api_rss_kb": 56612,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 66,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:26:30.690Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.029695,
+      "error": "",
+      "api_rss_kb": 56640,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 68,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:27:01.432Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.027663,
+      "error": "",
+      "api_rss_kb": 56640,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 1,
+      "mux": {
+        "vmess_open": 1,
+        "vmess_total": 69,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:27:32.177Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.029398,
+      "error": "",
+      "api_rss_kb": 56704,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 72,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:28:02.916Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.038366,
+      "error": "",
+      "api_rss_kb": 56704,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 74,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:28:33.662Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.040569,
+      "error": "",
+      "api_rss_kb": 56704,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 76,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:29:04.399Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.031933,
+      "error": "",
+      "api_rss_kb": 56704,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 78,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:29:35.167Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.043074,
+      "error": "",
+      "api_rss_kb": 56704,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 80,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    },
+    {
+      "at": "2026-11-30T15:30:05.925Z",
+      "ok": true,
+      "http": "204",
+      "bytes_down": 0,
+      "bytes_up": 0,
+      "seconds": 0.037438,
+      "error": "",
+      "api_rss_kb": 56708,
+      "fd_count": 26,
+      "conntrack_count": null,
+      "observed_open": 0,
+      "mux": {
+        "vmess_open": 0,
+        "vmess_total": 82,
+        "rejected": 0,
+        "tls_rejected": null
+      },
+      "upload": {
+        "ok": true,
+        "http": "200",
+        "bytes_up": 14,
+        "error": ""
+      }
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-11-30T15:20:21.565Z",
+      "kind": "INFO",
+      "detail": "baseline ok http=204 latency=0.02789s"
+    },
+    {
+      "at": "2026-11-30T15:30:36.676Z",
+      "kind": "PASS",
+      "detail": "soak finished: 20 samples, failures=0"
+    }
+  ],
+  "limitations": [],
+  "final_probe": {
+    "ok": true,
+    "http": "204",
+    "bytes_down": 0,
+    "bytes_up": 0,
+    "seconds": 0.032104,
+    "error": ""
+  },
+  "passed": true
+}

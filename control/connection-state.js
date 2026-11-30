@@ -26,10 +26,41 @@
     const maxAttempts = Math.max(1, Number(options.maxAttempts) || 5);
     const n = Math.max(0, Math.floor(Number(attempt) || 0));
     if (n >= maxAttempts) return null;
-    return Math.min(cap, base * (2 ** n));
+    const jitter = Math.min(0.99, Math.max(0, Number(options.jitter) || 0));
+    const factor = 1 + (Math.random() * 2 - 1) * jitter;
+    return Math.round(Math.min(cap, Math.max(100, base * (2 ** n) * factor)));
   }
 
-  function derive(e = {}) {
+  // Additive health taxonomy. The lowercase `state` stays unchanged so the
+  // existing dashboard contract keeps working; `health_state` gives operators
+  // one signal per failure class with an explicit cause and timestamp.
+  const HEALTH = {
+    ONLINE: 'ONLINE', CONNECTING: 'CONNECTING', CONNECTED: 'CONNECTED',
+    DEGRADED: 'DEGRADED', NO_TRAFFIC: 'NO_TRAFFIC', SERVER_UNREACHABLE: 'SERVER_UNREACHABLE',
+    AUTHENTICATION_FAILED: 'AUTHENTICATION_FAILED', DNS_FAILURE: 'DNS_FAILURE',
+    TUNNEL_FAILURE: 'TUNNEL_FAILURE', RECONNECTING: 'RECONNECTING', OFFLINE: 'OFFLINE'
+  };
+  function healthState(result, e) {
+    const last = Number(e.lastTrafficAt) || 0;
+    const stale = Math.max(1000, Number(e.staleMs) || 30000);
+    // Live socket gone and traffic old: the tunnel is quiet/stale, not
+    // "connecting". Keep this distinct from a fresh OFFLINE/RECONNECTING.
+    const quietStale = e.wsOpen !== true && e.bytesObserved === true && last > 0 && Date.now() - last > stale;
+    if (quietStale) return HEALTH.NO_TRAFFIC;
+    if (!e.desired) return HEALTH.OFFLINE;
+    if (e.authFailure === true) return HEALTH.AUTHENTICATION_FAILED;
+    if (e.dnsFailure === true) return HEALTH.DNS_FAILURE;
+    if (e.serverReady === false) return HEALTH.SERVER_UNREACHABLE;
+    if (e.internetReachable === false) return HEALTH.DEGRADED;
+    if (result.cause === 'tunnel_quiet' || result.cause === 'tunnel_stale_no_recent_bytes') return HEALTH.NO_TRAFFIC;
+    if (e.lastError && !result.verified) return HEALTH.TUNNEL_FAILURE;
+    if (result.state === 'connected') return HEALTH.ONLINE;
+    if (result.state === 'reconnecting') return HEALTH.RECONNECTING;
+    if (result.state === 'connecting' || result.state === 'handshaking' || result.state === 'establishing_tunnel') return HEALTH.CONNECTING;
+    return HEALTH.OFFLINE;
+  }
+
+  function deriveLegacy(e = {}) {
     const now = Number(e.now) || Date.now();
     const desired = e.desired === true;
     const wsOpen = e.wsOpen === true;
@@ -70,5 +101,24 @@
     return { state: 'connecting', label: LABELS.connecting, cause: null, verified: false };
   }
 
-  return { STATES, LABELS, derive, nextBackoff };
+  function derive(e = {}) {
+    const base = deriveLegacy(e);
+    const now = Number(e.now) || Date.now();
+    return {
+      ...base,
+      health_state: healthState(base, e),
+      timestamp: new Date(now).toISOString(),
+      last_check_at: new Date(now).toISOString(),
+      signals: {
+        process: e.serverReady === undefined ? null : e.serverReady === true,
+        tcp: e.internetReachable === undefined ? null : e.internetReachable === true,
+        dns: e.dnsFailure === undefined ? null : e.dnsFailure === false,
+        transport: e.wsOpen === true,
+        tunnel: e.wsOpen === true && e.bytesObserved === true,
+        traffic: e.bytesObserved === true && !!e.lastTrafficAt
+      }
+    };
+  }
+
+  return { STATES, HEALTH, LABELS, derive, deriveLegacy, nextBackoff };
 });

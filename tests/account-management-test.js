@@ -79,6 +79,28 @@ async function main() {
   const temp1 = createTemp('permadel');
   const temp2 = createTemp('selfdel');
   try {
+    const vpnStatus = await api('/api/admin/vpn/status', { cookie: admin.cookie });
+    if (vpnStatus.status === 200 && !(vpnStatus.data.dev_controls === true && vpnStatus.data.public_endpoint?.private_host)) {
+      const lifecycle = await api('/api/admin/vpn/start', { method: 'POST', cookie: admin.cookie, csrf: admin.csrf, body: {} });
+      const health = await api('/api/admin/vpn/health', { cookie: admin.cookie });
+      check('production/private-control gate blocks local VPN lifecycle scripts', lifecycle.status === 404 &&
+        lifecycle.data.error === 'dev_controls_disabled' && health.status === 404 && health.data.error === 'dev_controls_disabled');
+    } else {
+      check('local VPN lifecycle APIs are explicitly marked development-only', vpnStatus.data.dev_controls === true &&
+        vpnStatus.data.public_endpoint?.private_host === true);
+    }
+    const liveAdmin = await api('/api/admin/live-users?page=1&page_size=20', { cookie: admin.cookie });
+    check('admin live-user list is session-backed and paginated', liveAdmin.status === 200 &&
+      Array.isArray(liveAdmin.data.users) && liveAdmin.data.page === 1 && liveAdmin.data.page_size === 20 &&
+      liveAdmin.data.users.some((u) => u.id === temp2.id));
+    const liveFriendSession = cdb.openSession(temp2.id, 'friend');
+    const liveFriend = await api('/api/admin/live-users', { cookie: `tiktunnel_session=${liveFriendSession.id}` });
+    check('friend cannot read admin live-user list', liveFriend.status === 401 || liveFriend.status === 403);
+    const privileged = await api('/api/admin/live-users?include_privileged=1', { cookie: admin.cookie });
+    const privilegedRow = privileged.data.users?.find((u) => u.privileged);
+    check('privileged account label contains no identifying credentials', !!privilegedRow &&
+      privilegedRow.username === null && !('uuid' in privilegedRow) && !('token' in privilegedRow) && !('email' in privilegedRow));
+
     // Bulk unlimited
     const refused = await api('/api/admin/users/quota/unlimited-all', { method: 'POST', cookie: admin.cookie, csrf: admin.csrf, body: {} });
     check('bulk unlimited requires confirmation', refused.status === 400 && refused.data.error === 'confirmation_required');
@@ -137,8 +159,11 @@ async function main() {
   check('UI uses friend realtime stream and live speed chart', app.includes('/api/friend/stream') && app.includes('live-speed-chart'));
   check('UI uses admin realtime stream and chart', app.includes('/api/admin/stream') && app.includes('monitor-speed-chart'));
   check('UI exposes permanent delete and bulk unlimited', app.includes('/permanent') && app.includes('quota/unlimited-all'));
+  check('UI wires data-backed quota, network path and live users', app.includes('usageMeterHtml(') &&
+    app.includes("api('/api/network/path'") && app.includes('/api/admin/live-users?') && app.includes('Live Users'));
   check('UI create form defaults quota to unlimited', /id="nq"[^>]*value="0"/.test(app));
-  check('new responsive shell styles are present', css.includes('.sidebar') && css.includes('.live-chip') && css.includes('.chart-card'));
+  check('new responsive shell styles are present', css.includes('.sidebar') && css.includes('.live-chip') &&
+    css.includes('.chart-card') && css.includes('.path-summary') && css.includes('.usage-ring'));
 
   finish();
 }

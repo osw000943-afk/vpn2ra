@@ -7,6 +7,8 @@
   "scripts": {
     "start": "bash scripts/start.sh",
     "test": "node tests/control-test.js",
+    "test:reliability": "node tests/connection-reliability-test.js",
+    "test:soak": "node tests/stability-longrun-test.js",
     "test:tiktok": "node tests/tiktok-connectivity.js",
     "test:performance": "node tests/control-performance.js",
     "test:stability": "node tests/control-stability.js 120",

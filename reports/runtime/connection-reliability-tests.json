@@ -1,0 +1,117 @@
+{
+  "generated_at": "2026-11-30T15:19:13.252Z",
+  "passed": 22,
+  "failed": 0,
+  "results": [
+    {
+      "name": "state: timestamp and health taxonomy are additive",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "state: DNS failure is not reported as Internet failure",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "state: dead VPN core is SERVER_UNREACHABLE",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "state: quiet tunnel is NO_TRAFFIC, not CONNECTED",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "state: verified tunnel with TCP+DNS is ONLINE",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "state: legacy lowercase contract preserved",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "backoff: jitter bounded by cap",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "backoff: no-jitter contract unchanged",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "reconnect: error+close cannot leave two pending timers",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "reconnect: maxAttempts=0 retries with capped delay",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config: TLS without SNI fails at startup",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health: PID 0 and stale PID files cannot report a live core",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health: monitor uses the same PID helper as VPN status",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "health: DNS and TCP reachability are separate probes",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "quota: top-up restores enabled state and VPN UUID",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "rate limit: spoofed IP header only trusted from loopback mux",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "transport: queue overflow applies backpressure instead of closing",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "sessions: orphaned rows are reconciled",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "watchdog: config is rendered and checked BEFORE killing the core",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "watchdog: backoff does not block other component checks",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "config reload: identical rendered config does not restart the core",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "name": "subscription: generated URI follows live control transport",
+      "status": "PASS",
+      "detail": ""
+    }
+  ]
+}

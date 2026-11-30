@@ -44,6 +44,9 @@ Force with `TIKTUNNEL_PUBLIC_TRANSPORT=ws|tcp` or the matching JSON key. `tls_en
 | `TIKTUNNEL_MUX_MAX_CONNECTIONS`, `TIKTUNNEL_MUX_CLASSIFY_TIMEOUT_MS` | mux limits |
 | `TIKTUNNEL_DB_PATH` | SQLite file |
 | `TIKTUNNEL_PROBE_ENDPOINTS` | comma-separated `host:port` for real TCP probes |
+| `TIKTUNNEL_PATH_TARGETS` | optional comma-separated allowlisted `host[:port]` targets for server-side path discovery |
+| `TIKTUNNEL_PATH_MAX_HOPS` | cap for server-side traceroute, clamped to 24 |
+| `TIKTUNNEL_DEV_CONTROLS` | opt out of local VPN lifecycle controls; public endpoints are always read-only |
 | `MAX_USERS` | active friend cap |
 | `TIKTUNNEL_NO_WATCHDOG` | `1` disables watchdog |
 
