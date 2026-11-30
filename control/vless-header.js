@@ -25,7 +25,7 @@ function parseVlessHeader(head) {
   if (at + 4 > head.length) return null;
   const cmd = head[at];
   const port = head.readUInt16BE(at + 1);
-  if (cmd === 3 || cmd === 4) return { host: null, port, kind: 'unknown', cmd, headerBytes: at + 1 };
+  if (cmd === 3 || cmd === 4) return { host: null, port, kind: 'unknown', cmd, headerBytes: at + 3 };
   const type = head[at + 3];
   let cursor = at + 4;
   let host = null;
@@ -43,7 +43,7 @@ function parseVlessHeader(head) {
     if (cursor + 16 > head.length) return null;
     const b = head.subarray(cursor, cursor + 16);
     const parts = [];
-    for (let i = 0; i < 16; i += 2) parts.push(b[i].toString(16) + b[i + 1].toString(16));
+    for (let i = 0; i < 16; i += 2) parts.push(b[i].toString(16).padStart(2, '0') + b[i + 1].toString(16).padStart(2, '0'));
     host = parts.join(':');
     cursor += 16;
   } else return null;

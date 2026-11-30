@@ -220,12 +220,15 @@ function handleStream(stream, meta = {}) {
         pipe(stream, decision, meta);
         return;
       }
-      const cap = HTTP_METHOD.test(head.toString('latin1', 0, Math.min(head.length, 16))) ? 8192 : 512;
+      const cap = HTTP_METHOD.test(head.toString('latin1', 0, Math.min(head.length, 16))) ? 8192 : 1024;
       if (head.length >= cap) {
         settled = true;
         stream.removeListener('readable', onReadable);
         cleanup();
-        pipe(stream, { kind: 'unknown', first: head }, meta);
+        // Even a header we cannot parse must keep its account attribution;
+        // otherwise the session forwards traffic with zero billing.
+        const userId = head.length >= 18 ? lookupUser(head.subarray(1, 17).toString('hex')) : null;
+        pipe(stream, userId ? { kind: 'vless', first: head, userId, headerBytes: 0 } : { kind: 'unknown', first: head }, meta);
         return;
       }
     }

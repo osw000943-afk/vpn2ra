@@ -108,9 +108,14 @@ async function main() {
   const upstreamMessages = code.slice(code.indexOf("up.on('message'"), upOpen);
   check('heartbeat counts real traffic as liveness',
     /pair\.alive = true/.test(clientMessages) && /pair\.upAlive = true/.test(upstreamMessages));
-  check('heartbeat keeps probing OPEN legs when a pong is missing',
-    /if \(!pair\.alive \|\| !pair\.upAlive\)/.test(hb) &&
+  check('heartbeat uses per-leg misses plus global traffic liveness',
+    /pair\.clientMisses = pair\.alive \? 0/.test(hb) &&
+    /pair\.upMisses = pair\.upAlive \? 0/.test(hb) &&
+    /lastLiveness/.test(hb) &&
     /readyState === WebSocket\.OPEN\) pair\.client\.ping\(\)/.test(hb));
+  check('TCP keepalive is only applied to the NAT-facing socket',
+    /ws\._socket\?\.setKeepAlive\(true, control\.tcpKeepAliveMs\)/.test(code) &&
+    !/up\._socket\?\.setKeepAlive/.test(code));
   const muxCode = fs.readFileSync(path.join(ROOT, 'control', 'port-mux.js'), 'utf8');
   check('port-mux uses configurable TCP keepalive',
     /KEEPALIVE_MS/.test(muxCode) && !/setKeepAlive\(true, 30000\)/.test(muxCode));
@@ -123,11 +128,14 @@ async function main() {
   // --- 3b. Client transport follows what the public endpoint actually supports ---
   check('client URIs use the capability-aware endpoint',
     /const ep = clientEndpoint\(\);/.test(code) && /await refreshWsCapability\(\)/.test(code));
-  check('WS upgrade probe is bounded and detects a real 101',
-    /wsUpgradeProbe/.test(code) && /res\.statusCode === 101/.test(code) && /timeout: 3000/.test(code));
-  check('discovery exposes client endpoint and WS capability',
+  const probeCode = fs.readFileSync(path.join(ROOT, 'control', 'ws-probe.js'), 'utf8');
+  check('WS upgrade probe handles 101 upgrade events and https origins',
+    /req\.on\('upgrade'/.test(probeCode) && /res\.statusCode === 101/.test(probeCode) &&
+    /origin\.startsWith\('https:\/\/'\) \? https : http/.test(probeCode) && /Math\.min\(3000/.test(probeCode));
+  check('discovery exposes client endpoint and tri-state WS capability',
     discovery.status === 200 && !!discovery.data.client_endpoint &&
-    discovery.data.ws_upgrade && typeof discovery.data.ws_upgrade.ok === 'boolean',
+    discovery.data.ws_upgrade && typeof discovery.data.ws_upgrade.ok === 'boolean' &&
+    ['ok', 'unavailable', 'unknown'].includes(discovery.data.ws_upgrade.state),
     `${discovery.data.client_endpoint || '-'} ws=${discovery.data.ws_upgrade?.ok}`);
 
   // --- 4. "Khớp cài đặt" uses the VPN server metadata, never the browser ---

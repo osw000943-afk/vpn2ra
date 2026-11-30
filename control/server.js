@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
 const http = require('node:http');
+const https = require('node:https');
 const dns = require('node:dns');
 const crypto = require('node:crypto');
 const { execFile, spawn } = require('node:child_process');
@@ -20,6 +21,7 @@ const api24 = require('./api24');
 const tfo = require('./tfo');
 const mfa = require('./mfa');
 const { certificateInfo } = require('./tls');
+const { wsUpgradeProbe } = require('./ws-probe');
 const { ROOT } = cdb;
 let packageVersion = '0.0.0';
 try {
@@ -172,7 +174,16 @@ function rateLimited(req, key, limit, windowMs) {
   let b = rateBuckets.get(k);
   if (!b || now >= b.reset) { b = { n: 0, reset: now + windowMs }; rateBuckets.set(k, b); }
   b.n++;
-  if (rateBuckets.size > 2000) for (const [x, v] of rateBuckets) if (v.reset < now) rateBuckets.delete(x);
+  if (rateBuckets.size > 2000) {
+    for (const [x, v] of rateBuckets) if (v.reset < now) rateBuckets.delete(x);
+    // Insertion-order eviction: a spoofed client-IP header can keep thousands
+    // of buckets unexpired inside one window, so also drop the oldest ones.
+    let excess = rateBuckets.size - 2000;
+    for (const [x] of rateBuckets) {
+      if (excess-- <= 0) break;
+      rateBuckets.delete(x);
+    }
+  }
   return b.n > limit;
 }
 function validPassword(p) {
@@ -251,57 +262,43 @@ function publicEndpointString() {
 // endpoint once at startup (and periodically) and hand clients the transport
 // that actually works, without changing the server's configured transport.
 let wsCapability = { ok: null, at: 0, reason: 'unprobed' };
-function wsUpgradeProbe(origin, path) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (value) => { if (settled) return; settled = true; clearTimeout(hardTimer); resolve(value); };
-    const hardTimer = setTimeout(() => finish({ ok: false, reason: 'probe_timeout' }), 4000);
-    hardTimer.unref();
-    const req = http.request(`${origin}${path}`, {
-      method: 'GET',
-      headers: {
-        Connection: 'Upgrade',
-        Upgrade: 'websocket',
-        'Sec-WebSocket-Version': '13',
-        'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64')
-      },
-      timeout: 3000
-    }, (res) => { res.resume(); finish({ ok: res.statusCode === 101, status: res.statusCode }); });
-    req.on('timeout', () => { req.destroy(); finish({ ok: false, reason: 'timeout' }); });
-    req.on('error', (e) => finish({ ok: false, reason: e.code || e.message }));
-    req.end();
-  });
-}
 function wsProbeToken() {
-  for (const u of cdb.listUsers()) {
-    if (u.revoked_at || u.exhausted === 1 || u.enabled !== 1) continue;
+  // Only accounts that can actually pass accountReady() may be used, or a
+  // stale/expired token is misreported as a broken forwarder.
+  for (const u of cdb.activeVpnUsers()) {
     const s = cdb.getSubscription(u.id);
     if (s && !s.revoked_at) return s.token;
   }
   return '';
 }
 async function refreshWsCapability() {
-  const ep = publicEndpoint();
-  if (ep.transport !== 'ws') {
-    wsCapability = { ok: true, at: Date.now(), reason: 'transport_not_ws' };
-    return wsCapability;
+  try {
+    const ep = publicEndpoint();
+    if (ep.transport !== 'ws') {
+      wsCapability = { ok: true, at: Date.now(), reason: 'transport_not_ws' };
+      return wsCapability;
+    }
+    if (!ep.host) {
+      wsCapability = { ok: null, at: Date.now(), reason: 'public_host_empty' };
+      return wsCapability;
+    }
+    const token = wsProbeToken();
+    if (!token) {
+      wsCapability = { ok: null, at: Date.now(), reason: 'no_active_subscription' };
+      return wsCapability;
+    }
+    const r = await wsUpgradeProbe(publicOrigin(), `${ep.path || '/vpn'}/${encodeURIComponent(token)}`);
+    wsCapability = { ok: r.ok === true, at: Date.now(), reason: r.reason || `http_${r.status}` };
+  } catch (e) {
+    wsCapability = { ok: null, at: Date.now(), reason: e.code || e.message };
   }
-  // The public upgrade handler only accepts /vpn/<token>. Probing an
-  // unauthenticated path would be destroyed locally and look like a broken
-  // forwarder, so use a real active subscription.
-  const token = wsProbeToken();
-  if (!token) {
-    wsCapability = { ok: null, at: Date.now(), reason: 'no_active_subscription' };
-    return wsCapability;
-  }
-  const r = await wsUpgradeProbe(publicOrigin(), `${ep.path || '/vpn'}/${encodeURIComponent(token)}`);
-  wsCapability = { ok: r.ok === true, at: Date.now(), reason: r.reason || `http_${r.status}` };
   return wsCapability;
 }
 function clientEndpoint() {
   const ep = publicEndpoint();
   if (ep.transport === 'ws' && wsCapability.ok === false) {
-    return { ...ep, transport: 'tcp', tls: false, sni: '', path: '', fallback_reason: 'ws_upgrade_unavailable' };
+    // Keep TLS/SNI: a TLS-only mux rejects plaintext TCP on its public port.
+    return { ...ep, transport: 'tcp', path: '', fallback_reason: 'ws_upgrade_unavailable' };
   }
   return ep;
 }
@@ -309,7 +306,9 @@ function publicOrigin() {
   const ep = publicEndpoint();
   const scheme = ep.transport === 'ws' && ep.tls ? 'https' : 'http';
   const defaultPort = scheme === 'https' ? 443 : 80;
-  return `${scheme}://${ep.host}${ep.port && ep.port !== defaultPort ? `:${ep.port}` : ''}`;
+  const host = String(ep.host || '').includes(':') && !String(ep.host).startsWith('[')
+    ? `[${ep.host}]` : ep.host;
+  return `${scheme}://${host}${ep.port && ep.port !== defaultPort ? `:${ep.port}` : ''}`;
 }
 
 const endpointCheckCache = new Map();
@@ -324,7 +323,7 @@ function isPrivateOrLocalHost(host) {
 async function checkPublicEndpoint(token, uuid) {
   const ep = publicEndpoint();
   const origin = publicOrigin();
-  const key = `${ep.host}:${ep.port}|${token}`;
+  const key = `${ep.host}:${ep.port}|${token}|${uuid || ''}`;
   const cached = endpointCheckCache.get(key);
   if (cached && Date.now() - cached.at < 60000) return cached.value;
   let healthOk = false, subscriptionOk = false, uuidMatch = false, error = '';
@@ -371,12 +370,17 @@ function vlessUri(u, deviceId = null, opts = {}) {
   if (!v || !s) return null;
   const name = encodeURIComponent(opts.label || u.display_name);
   const ep = clientEndpoint();
-  // A client config pointing at loopback/LAN is never valid for an external
-  // iOS device. Refuse to mint one when strict public-endpoint mode is on.
+  // An empty host can never produce a usable client config. Loopback/LAN is
+  // refused when strict public-endpoint mode is on (the deployed default).
+  if (!ep.host) return null;
   if (control.require_public_endpoint && isPrivateOrLocalHost(ep.host)) return null;
   const server = opts.server || ep.host;
   if (ep.transport === 'tcp') {
-    return `vless://${v.uuid}@${server}:${ep.port}?encryption=none&flow=none&type=tcp&security=none#${name}`;
+    // A TLS-only mux needs TLS even on the raw TCP fallback path.
+    const security = ep.tls
+      ? `security=tls&sni=${encodeURIComponent(ep.sni || ep.host)}`
+      : 'security=none';
+    return `vless://${v.uuid}@${server}:${ep.port}?encryption=none&flow=none&type=tcp&${security}#${name}`;
   }
   const pathValue = s.path + (cdb.validDeviceId(deviceId) ? `.${deviceId}` : '');
   const q = [
@@ -747,7 +751,9 @@ app.get('/api', async () => ({
   public_endpoint: publicEndpointString(),
   client_endpoint: (() => { const c = clientEndpoint();
     return `${c.transport === 'ws' && c.tls ? 'wss' : c.transport}://${c.host}:${c.port}`; })(),
-  ws_upgrade: { ok: wsCapability.ok, reason: wsCapability.reason },
+  ws_upgrade: { ok: wsCapability.ok === true,
+    state: wsCapability.ok === true ? 'ok' : wsCapability.ok === false ? 'unavailable' : 'unknown',
+    reason: wsCapability.reason },
   web_enabled: control.webEnabled,
   tcp_fast_open: { server: tfoStatus.server, client: tfoStatus.client, mode: tfoStatus.mode, fallback: tfoStatus.fallback },
   api24: { enabled: api24.getConfig().enabled, host: api24.getConfig().host, note: 'Research profile only; never used as the VPN outbound.' },
@@ -1485,7 +1491,9 @@ app.get('/api/friend/servers', async (req, reply) => {
     // typed into the browser.
     vpn_server: { ...ep, string: publicEndpointString(),
       client: clientEndpoint(),
-      ws_upgrade: { ok: wsCapability.ok, reason: wsCapability.reason },
+      ws_upgrade: { ok: wsCapability.ok === true,
+    state: wsCapability.ok === true ? 'ok' : wsCapability.ok === false ? 'unavailable' : 'unknown',
+    reason: wsCapability.reason },
       private_host: isPrivateOrLocalHost(ep.host),
       strict_public: control.require_public_endpoint === true,
       source: 'vpn-core' },
@@ -2562,6 +2570,7 @@ const VPN_SCRIPTS = {
   start: 'scripts/start.sh', stop: 'scripts/stop.sh',
   restart: 'scripts/restart.sh', health: 'scripts/health-check.sh'
 };
+let vpnActionPending = false;
 function vpnCoreStatus() {
   const ep = publicEndpoint();
   const sbPid = readPid('sing-box');
@@ -2616,15 +2625,18 @@ app.post('/api/admin/vpn/:action', async (req, reply) => {
     return reply.code(400).send({ ok: false, error: 'invalid_action' });
   }
   if (rateLimited(req, 'vpn_action', 10, 60000)) return reply.code(429).send({ ok: false, error: 'rate_limited' });
-  cdb.audit('admin', `vpn_core_${action}`, 'vpn-core', clientIp(req));
+  cdb.audit(a.user?.username || 'admin', `vpn_core_${action}`, 'vpn-core', `ip=${clientIp(req)}`);
   // stop/restart kill this very process; acknowledge first, then run the
   // script detached so the browser still receives a response.
   if (action === 'stop' || action === 'restart') {
+    if (vpnActionPending) return reply.code(409).send({ ok: false, error: 'vpn_action_in_progress' });
+    vpnActionPending = true;
     setTimeout(() => {
       try {
         const child = spawn('bash', [path.join(ROOT, VPN_SCRIPTS[action])], { detached: true, stdio: 'ignore' });
         child.unref();
-      } catch {}
+        child.once('exit', () => { vpnActionPending = false; });
+      } catch { vpnActionPending = false; }
     }, 300).unref();
     return reply.send({ ok: true, scheduled: true, action,
       note: 'Lệnh đã được lên lịch; VPN core sẽ ngắt kết nối trong vài giây. Kiểm tra lại bằng /api/admin/vpn/status.' });
@@ -2918,10 +2930,19 @@ const wsHeartbeat = setInterval(() => {
       closePair(pair, 1001, 'idle_timeout');
       continue;
     }
-    if (!pair.alive || !pair.upAlive) {
-      pair.heartbeatMisses = (pair.heartbeatMisses || 0) + 1;
-      if (pair.heartbeatMisses > 2) { closePair(pair, 1001, 'heartbeat_timeout'); continue; }
-    } else pair.heartbeatMisses = 0;
+    // Real traffic on EITHER leg proves the tunnel is alive, even when one
+    // side never answers WS control frames (common on iOS).
+    if (now - (pair.lastLiveness || 0) <= WS_HEARTBEAT_MS * 1.5) {
+      pair.clientMisses = 0;
+      pair.upMisses = 0;
+    } else {
+      pair.clientMisses = pair.alive ? 0 : (pair.clientMisses || 0) + 1;
+      pair.upMisses = pair.upAlive ? 0 : (pair.upMisses || 0) + 1;
+      if (pair.clientMisses > 2 || pair.upMisses > 2) {
+        closePair(pair, 1001, 'heartbeat_timeout');
+        continue;
+      }
+    }
     pair.alive = false;
     pair.upAlive = false;
     // Always probe an OPEN leg, including one whose previous pong is missing:
@@ -3029,12 +3050,16 @@ app.server.on('upgrade', (req, socket, head) => {
     try { socket.destroy(); } catch {}
     return;
   }
-  if (!u.pathname.startsWith('/vpn/')) {
+  // Accept the legacy /vpn prefix and any configured TIKTUNNEL_WS_PATH so a
+  // path override does not silently break every WS client.
+  const wsPrefixes = ['/vpn/', `${String(control.ws_path || '/vpn').replace(/\/+$/, '')}/`];
+  if (!wsPrefixes.some((p) => u.pathname.startsWith(p))) {
     rejectReason('bad_path');
     try { socket.destroy(); } catch {}
     return;
   }
-  let token = u.pathname.slice('/vpn/'.length);
+  const matchedPrefix = wsPrefixes.find((p) => u.pathname.startsWith(p));
+  let token = u.pathname.slice(matchedPrefix.length);
   let deviceId = null;
   const dot = token.lastIndexOf('.');
   if (dot > 0) {
@@ -3095,8 +3120,9 @@ app.server.on('upgrade', (req, socket, head) => {
     const pair = {
       id: ++wsSeq, client: ws, upstream: up, user, deviceId, sid,
       upBytes: 0, downBytes: 0, countedUp: 0, countedDown: 0,
-      alive: true, upAlive: true, closed: false, heartbeatMisses: 0,
-      lastActivity: Date.now(), lastFlush: Date.now(), lastTrafficAt: 0,
+      alive: true, upAlive: true, closed: false, clientMisses: 0, upMisses: 0,
+      lastActivity: Date.now(), lastLiveness: Date.now(),
+      lastFlush: Date.now(), lastTrafficAt: 0,
       clientQueue: { items: [], bytes: 0 }, upQueue: { items: [], bytes: 0 },
       flushTimer: null, startedAt: Date.now(), remote
     };
@@ -3106,9 +3132,8 @@ app.server.on('upgrade', (req, socket, head) => {
     activeWs.get(user.id).add(pair);
     try {
       ws._socket?.setNoDelay(true); up._socket?.setNoDelay(true);
-      // Keep the NAT-facing TCP socket warm even when the tunnel is idle.
+      // Only the NAT-facing client socket needs keepalive; upstream is loopback.
       ws._socket?.setKeepAlive(true, control.tcpKeepAliveMs);
-      up._socket?.setKeepAlive(true, control.tcpKeepAliveMs);
     } catch {}
 
     const scheduleFlush = () => {
@@ -3120,8 +3145,8 @@ app.server.on('upgrade', (req, socket, head) => {
       pair.flushTimer.unref();
     };
 
-    ws.on('pong', () => { pair.alive = true; pair.heartbeatMisses = 0; pair.lastActivity = Date.now(); });
-    up.on('pong', () => { pair.upAlive = true; pair.heartbeatMisses = 0; pair.lastActivity = Date.now(); });
+    ws.on('pong', () => { pair.alive = true; pair.lastLiveness = Date.now(); pair.lastActivity = Date.now(); });
+    up.on('pong', () => { pair.upAlive = true; pair.lastLiveness = Date.now(); pair.lastActivity = Date.now(); });
     ws.on('message', (d) => {
       if (pair.closed) return;
       const n = Buffer.isBuffer(d) ? d.length : Buffer.byteLength(String(d));
@@ -3129,6 +3154,7 @@ app.server.on('upgrade', (req, socket, head) => {
       // Real traffic is liveness too; some clients do not answer WS pings.
       pair.alive = true;
       pair.lastActivity = Date.now();
+      pair.lastLiveness = Date.now();
       pair.lastTrafficAt = Date.now();
       bumpLiveTraffic(user.id, n, 0);
       if (!queueSend(up, pair.clientQueue, d)) { closePair(pair, 1013, 'upstream_queue_overflow'); return; }
@@ -3140,6 +3166,7 @@ app.server.on('upgrade', (req, socket, head) => {
       pair.downBytes += n;
       pair.upAlive = true;
       pair.lastActivity = Date.now();
+      pair.lastLiveness = Date.now();
       pair.lastTrafficAt = Date.now();
       bumpLiveTraffic(user.id, 0, n);
       if (!queueSend(ws, pair.upQueue, d)) { closePair(pair, 1013, 'client_queue_overflow'); return; }
@@ -3147,10 +3174,11 @@ app.server.on('upgrade', (req, socket, head) => {
     });
     up.on('open', () => {
       pair.upAlive = true;
+      pair.lastLiveness = Date.now();
       pair.lastActivity = Date.now();
       drainQueue(up, pair.clientQueue);
     });
-    ws.on('open', () => { pair.alive = true; pair.lastActivity = Date.now(); drainQueue(ws, pair.upQueue); });
+    ws.on('open', () => { pair.alive = true; pair.lastLiveness = Date.now(); pair.lastActivity = Date.now(); drainQueue(ws, pair.upQueue); });
     ws.on('close', () => closePair(pair, 1000, 'client_closed'));
     up.on('close', () => closePair(pair, 1000, 'upstream_closed'));
     ws.on('error', () => closePair(pair, 1011, 'client_error'));
@@ -3190,6 +3218,7 @@ function enforceQuota() {
   for (const [k, v] of loginFailures) if (v.until <= t) loginFailures.delete(k);
   for (const [k, v] of rateBuckets) if (v.reset <= t) rateBuckets.delete(k);
   for (const [k, v] of deviceLastTraffic) if (t - v > 10 * 60 * 1000) deviceLastTraffic.delete(k);
+  for (const [k, v] of mfaPending) if (!v || v.expires <= t || v.attempts >= 5) mfaPending.delete(k);
 }
 
 async function main() {
@@ -3205,12 +3234,14 @@ async function main() {
     process.stderr.write(`control failed: could not seed admin from .env: ${e.message}\n`);
     process.exit(1);
   }
+  // The upgrade probe must run AFTER the listener is up: in plain WS mode the
+  // public mux forwards the handshake to this app, which is not listening yet.
+  await app.listen({ host: control.appHost, port: control.internalPort });
   await refreshWsCapability();
   if (wsCapability.ok === false) {
     process.stdout.write(`public WS upgrade unavailable (${wsCapability.reason}); client configs will use VLESS TCP\n`);
   }
   setInterval(() => { refreshWsCapability().catch(() => {}); }, 60000).unref();
-  await app.listen({ host: control.appHost, port: control.internalPort });
   process.stdout.write(`tiktunnel-control listening on ${control.appHost}:${control.internalPort} public=${control.appPort} mode=${control.publicTransport}\n`);
   sampleSystemRates();
   sampleLiveRates();

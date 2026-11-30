@@ -35,6 +35,12 @@
     return h.includes(':') && !h.startsWith('[') ? `[${h}]` : h;
   }
 
+  function getParam(params, key) {
+    const k = String(key).toLowerCase();
+    for (const [name, value] of params) if (String(name).toLowerCase() === k) return value;
+    return '';
+  }
+
   function parseShareUri(raw) {
     const uri = String(raw || '').trim();
     if (!uri) return fail('missing_uri', 'Không có URI cấu hình để đọc.');
@@ -96,13 +102,13 @@
         port: parsed.port,
         uuid: scheme === 'vless' ? decodeName(parsed.username) : '',
         password: scheme === 'trojan' ? decodeName(parsed.username) : '',
-        network: q.get('type') || 'tcp',
-        tls: q.get('security') === 'tls',
-        sni: q.get('sni') || '',
-        host: q.get('host') || '',
-        path: q.get('path') || '',
-        flow: q.get('flow') || '',
-        encryption: q.get('encryption') || '',
+        network: getParam(q, 'type') || 'tcp',
+        tls: getParam(q, 'security').toLowerCase() === 'tls',
+        sni: getParam(q, 'sni'),
+        host: getParam(q, 'host'),
+        path: getParam(q, 'path'),
+        flow: getParam(q, 'flow'),
+        encryption: getParam(q, 'encryption'),
         name: decodeName(parsed.hash.slice(1))
       }
     };
@@ -166,10 +172,16 @@
     const qIdx = head.indexOf('?');
     const base = qIdx >= 0 ? head.slice(0, qIdx) : head;
     const query = qIdx >= 0 ? head.slice(qIdx + 1) : '';
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const replacement = `${key}=${encodeURIComponent(value)}`;
-    const pattern = new RegExp(`(^|&)${key}=[^&]*`);
-    const nextQuery = pattern.test(query) ? query.replace(pattern, `$1${replacement}`)
-      : (query ? `${query}&${replacement}` : replacement);
+    const pattern = new RegExp(`(^|&)${escaped}=[^&]*`, 'gi');
+    let seen = false;
+    const replaced = query.replace(pattern, (_m, sep) => {
+      if (seen) return '';
+      seen = true;
+      return `${sep}${replacement}`;
+    });
+    const nextQuery = seen ? replaced : (query ? `${query}&${replacement}` : replacement);
     return `${base}?${nextQuery}${fragment}`;
   }
 

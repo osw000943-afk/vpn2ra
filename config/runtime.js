@@ -138,7 +138,7 @@ const control = {
   mux_classify_timeout_ms: num(env.TIKTUNNEL_MUX_CLASSIFY_TIMEOUT_MS || fileControl.mux_classify_timeout_ms, 5000),
   mux_idle_timeout_ms: num(env.TIKTUNNEL_MUX_IDLE_TIMEOUT_MS || fileControl.mux_idle_timeout_ms, 0),
   mux_socket_high_water_mark: num(env.TIKTUNNEL_MUX_SOCKET_HWM || fileControl.mux_socket_high_water_mark, 64 * 1024),
-  cookie_secure: String(env.TIKTUNNEL_COOKIE_SECURE || fileControl.cookie_secure || 'auto').toLowerCase() === 'auto'
+  cookie_secure: String(env.TIKTUNNEL_COOKIE_SECURE ?? fileControl.cookie_secure ?? 'auto').toLowerCase() === 'auto'
     ? tlsEnabled
     : bool(env.TIKTUNNEL_COOKIE_SECURE ?? fileControl.cookie_secure, false),
   web_enabled: env.TIKTUNNEL_DISABLE_WEB === '1' ? false : fileControl.web_enabled !== false,

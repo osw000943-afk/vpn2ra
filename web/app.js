@@ -62,14 +62,29 @@ function speedText(n) {
   return v.toFixed(v >= 100 ? 0 : 1) + ' ' + units[i];
 }
 function mbpsText(n) { return Number(n || 0).toFixed(n >= 100 ? 0 : 1); }
-function copy(text) { navigator.clipboard?.writeText(text).then(() => toast('Đã copy')).catch(() => toast('Copy thất bại')); }
+function copy(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast('Đã copy')).catch(() => toast('Copy thất bại'));
+    return;
+  }
+  // Safari over plain HTTP has no Clipboard API; fall back to a hidden field.
+  try {
+    const el = document.createElement('textarea');
+    el.value = String(text);
+    el.style.position = 'fixed'; el.style.opacity = '0';
+    document.body.appendChild(el); el.select();
+    const ok = document.execCommand('copy');
+    el.remove();
+    toast(ok ? 'Đã copy' : 'Copy thất bại');
+  } catch { toast('Copy thất bại'); }
+}
 function randomId() {
   if (crypto.randomUUID) return crypto.randomUUID().replace(/-/g, '');
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
-const CLIENT_VERSION = '2.3.5';
+const CLIENT_VERSION = '2.3.6';
 function deviceId() {
   let id = localStorage.getItem('tiktunnel_device_id');
   if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
@@ -234,7 +249,9 @@ function mount(title, builders, initial) {
     const [icon, label] = TAB_META[k] || ['•', k];
     return `<button data-tab="${k}"><span class="tab-icon">${icon}</span><span>${esc(label)}</span></button>`;
   }).join('');
+  let showSeq = 0;
   async function show(name) {
+    const seq = ++showSeq;
     if (panelCleanup) { panelCleanup(); panelCleanup = null; }
     const chip = document.getElementById('live-chip');
     if (chip) { chip.classList.remove('off'); chip.textContent = '—'; chip.title = ''; delete chip.dataset.lastUpdate; }
@@ -245,17 +262,24 @@ function mount(title, builders, initial) {
     document.getElementById('sidebar-backdrop').classList.remove('show');
     const panel = document.getElementById('panel');
     panel.innerHTML = skeleton();
+    let timeoutTimer = null;
     try {
       const { html, after } = await Promise.race([
         builders[name](),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('request_timeout')), 12000))
+        new Promise((_, reject) => {
+          timeoutTimer = setTimeout(() => reject(new Error('request_timeout')), 12000);
+        })
       ]);
+      if (seq !== showSeq) return;
       panel.innerHTML = html;
       if (after) after();
     } catch (e) {
+      if (seq !== showSeq) return;
       panel.innerHTML = errorState(e.message === 'request_timeout' ? 'Yêu cầu quá thời gian chờ' : e.message);
       const retry = document.getElementById('retry-load');
       if (retry) retry.onclick = () => show(name);
+    } finally {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
     }
   }
   nav.querySelectorAll('button').forEach(b => b.onclick = () => show(b.dataset.tab));
@@ -386,7 +410,8 @@ function streamOrFallback(url, onUpdate, intervalMs = 2000, fallbackUrl = null) 
   };
   const startPoll = () => {
     if (pollTimer || stopped) return;
-    setLiveChip(false, 'POLLING');
+    // Keep RETRY visible while recovery has not produced a successful poll.
+    if (failures === 0) setLiveChip(false, 'POLLING');
     const tick = async () => {
       if (stopped) return;
       try {
@@ -411,7 +436,9 @@ function streamOrFallback(url, onUpdate, intervalMs = 2000, fallbackUrl = null) 
     const chip = document.getElementById('live-chip');
     if (chip) { chip.classList.add('off'); chip.textContent = 'STALE'; }
     // A half-open stream behind NAT may never fire onerror. Force recovery so
-    // the dashboard does not show frozen data as if it were live.
+    // the dashboard does not show frozen data as if it were live. Reset the
+    // clock so the stale branch does not re-fire every tick during recovery.
+    lastUpdateMs = Date.now();
     if (es) {
       try { es.close(); } catch {}
       es = null;
@@ -1273,10 +1300,10 @@ async function adminView() {
       <div class="live-item"><span>Open sessions</span><b id="mon-sess">—</b></div><div class="live-item"><span>Friends</span><b id="mon-friends">—</b></div>
       <div class="live-item"><span>WS active</span><b id="mon-ws">${m.ws?.active_connections ?? 0}</b></div></div></div>
       <div class="card"><div class="live-head"><h2>VPN Core trên VPS</h2><span class="sub" id="vpn-endpoint">${esc(vpn.public_endpoint?.string || '—')}</span></div>
-        <div class="row" style="margin-top:10px"><span class="pill ${vpn.vpn_core?.sing_box ? 'ok' : 'bad'}">sing-box ${vpn.vpn_core?.sing_box ? 'up' : 'down'}</span>
-          <span class="pill ${vpn.vpn_core?.port_mux ? 'ok' : 'bad'}">port-mux ${vpn.vpn_core?.port_mux ? 'up' : 'down'}</span>
-          <span class="pill ${vpn.watchdog ? 'ok' : 'warn'}">watchdog ${vpn.watchdog ? 'up' : 'off'}</span>
-          <span class="pill ${vpn.public_endpoint?.private_host ? 'bad' : 'ok'}">${vpn.public_endpoint?.private_host ? 'endpoint localhost/LAN' : 'endpoint public'}</span></div>
+         <div class="row" style="margin-top:10px"><span class="pill ${vpn.vpn_core?.sing_box ? 'ok' : 'bad'}" id="vpn-sb">sing-box ${vpn.vpn_core?.sing_box ? 'up' : 'down'}</span>
+           <span class="pill ${vpn.vpn_core?.port_mux ? 'ok' : 'bad'}" id="vpn-mux">port-mux ${vpn.vpn_core?.port_mux ? 'up' : 'down'}</span>
+           <span class="pill ${vpn.watchdog ? 'ok' : 'warn'}" id="vpn-wd">watchdog ${vpn.watchdog ? 'up' : 'off'}</span>
+           <span class="pill ${vpn.public_endpoint?.private_host ? 'bad' : 'ok'}" id="vpn-ep">${vpn.public_endpoint?.private_host ? 'endpoint localhost/LAN' : 'endpoint public'}</span></div>
         ${vpn.public_endpoint?.private_host ? `<p class="sub warn-note">Endpoint đang là localhost/LAN. Client iOS bên ngoài không kết nối được; hãy đặt SERVER_HOST thành hostname public của VPS trước khi deploy, hoặc bật TIKTUNNEL_REQUIRE_PUBLIC_ENDPOINT=1 để chặn xuất cấu hình.</p>` : ''}
         <p class="sub">Website này quản lý VPN Core chạy trên cùng VPS. Start/Stop/Restart dùng các script có sẵn; không đụng SSH, firewall hay cấu hình mạng.</p>
         <div class="row" style="margin-top:10px"><button class="small" data-vpn-action="status">Trạng thái</button>
@@ -1298,15 +1325,35 @@ async function adminView() {
           out.textContent = `Đang thực hiện ${action}…`;
           try {
             const write = action === 'start' || action === 'stop' || action === 'restart';
-            const d = await api(`/api/admin/vpn/${action}`, write ? { method: 'POST', body: '{}' } : {});
+            let d;
+            if (action === 'health') {
+              // Health intentionally returns 503 with the full diagnostics;
+              // api() would throw it away as "HTTP 503".
+              const r = await timedFetch('/api/admin/vpn/health', { credentials: 'same-origin' });
+              d = await r.json().catch(() => ({}));
+            } else {
+              d = await api(`/api/admin/vpn/${action}`, write ? { method: 'POST', body: '{}' } : {});
+            }
             out.textContent = JSON.stringify({
               ok: d.ok, action, scheduled: d.scheduled || false,
               ...(d.vpn_core ? { vpn_core: d.vpn_core } : {}),
-              ...(d.checks ? { checks: d.checks } : {}),
+              ...(d.checks ? { checks: d.checks, failure_count: d.failure_count } : {}),
+              ...(d.output && action === 'health' ? { output: d.output.slice(-1200) } : {}),
               ...(d.note ? { note: d.note } : {}),
               ...(d.error ? { error: d.error } : {})
             }, null, 2).slice(0, 2000);
-            toast(write ? 'Đã gửi lệnh; kiểm tra lại trạng thái' : `Hoàn tất ${action}`);
+            if (write || action === 'status') {
+              const v = await api('/api/admin/vpn/status');
+              const put = (id, text, cls) => { const el = document.getElementById(id); if (el) { el.textContent = text; el.className = 'pill ' + cls; } };
+              put('vpn-sb', `sing-box ${v.vpn_core?.sing_box ? 'up' : 'down'}`, v.vpn_core?.sing_box ? 'ok' : 'bad');
+              put('vpn-mux', `port-mux ${v.vpn_core?.port_mux ? 'up' : 'down'}`, v.vpn_core?.port_mux ? 'ok' : 'bad');
+              put('vpn-wd', `watchdog ${v.watchdog ? 'up' : 'off'}`, v.watchdog ? 'ok' : 'warn');
+              put('vpn-ep', v.public_endpoint?.private_host ? 'endpoint localhost/LAN' : 'endpoint public',
+                v.public_endpoint?.private_host ? 'bad' : 'ok');
+              const epEl = document.getElementById('vpn-endpoint');
+              if (epEl) epEl.textContent = v.public_endpoint?.string || '—';
+            }
+            toast(write ? 'Đã gửi lệnh; trạng thái đã được làm mới' : `Hoàn tất ${action}`);
           } catch (e) {
             out.textContent = `Lỗi: ${e.message}`;
             toast(e.message);

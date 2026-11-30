@@ -1,5 +1,29 @@
 # CHANGELOG.md
 
+## 2.3.6 — Hoàn thiện: sửa lỗi ẩn, ổn định kết nối và giao diện
+
+### Fixed (critical)
+- **Probe WS không bao giờ nhận ra 101**: Node phát sự kiện `upgrade`, không phải `response` → probe luôn timeout, ép mọi client sang TCP dù WS chạy tốt. Đã tách `control/ws-probe.js`, bắt `'upgrade'`, có behavioral test (server trả 101 → `ok:true`, trả 200 → `ok:false`).
+- **Crash khi bật WS + TLS**: `http.request()` nhận URL `https://` → `ERR_INVALID_PROTOCOL`, `main()` thoát trước khi listen. Giờ chọn module `https` theo scheme, wrap try/catch, và probe chạy **sau** `app.listen()` (trước đó mux forward tới app chưa listen → âm tính giả).
+- **Fallback TCP phá TLS**: giữ lại `tls/sni` khi chuyển sang TCP và `vlessUri` phát `security=tls&sni=…`; mux TLS-only không còn từ chối client.
+- **Token probe sai**: dùng `cdb.activeVpnUsers()` (kiểm tra hạn/quota) thay vì lọc thủ công → không còn gán lỗi forwarder cho account hết hạn.
+- **Heartbeat đóng nhầm tunnel**: `!alive || !upAlive` + 1 counter chung → đóng sau ~60s dù đang tải xuống. Giờ đếm riêng từng chiều, byte thật trên **bất kỳ** chiều nào cũng reset liveness, và một pong không che được chiều còn lại. TCP keepalive chỉ áp dụng socket public (không phải loopback).
+- Host public rỗng/IPv6 gây crash hoặc URI vô dụng: bracket IPv6 trong `publicOrigin()`, `vlessUri()` trả `null` khi thiếu host.
+
+### Fixed (other)
+- `changeQuota(reset)` không còn giữ `exhausted=1`; `reduce` quá mức không còn biến quota thành unlimited.
+- Mux: cap header 512→1024 và vẫn gán `userId` khi header quá dài (không còn traffic miễn phí); IPv6 log được pad đúng; Mux/Rvs trừ đủ 2 byte port.
+- `TIKTUNNEL_WS_PATH` custom không còn làm hỏng WS upgrade (chấp nhận cả `/vpn/` và path cấu hình); `cookie_secure:false` trong JSON được tôn trọng (`??` thay `||`).
+- Cache endpoint check theo UUID; rate limiter evict oldest; dọn `mfaPending` hết hạn; chặn 2 lệnh stop/restart đồng thời; audit đúng actor/IP.
+- Export SNI: gộp `sni` trùng lặp (case-insensitive), đọc `SNI=` viết hoa; giữ fragment.
+- UI: retry boot-guard bị CSP chặn (`onclick` inline) → dùng listener; `copy()` có fallback `execCommand` trên HTTP; race đổi tab → generation counter + clear timeout; Health 503 hiển thị đủ `checks/output` thay vì "HTTP 503"; pill trạng thái VPN làm mới sau lệnh; chip RETRY/STALE không bị ghi đè/flicker.
+
+### Added
+- `tests/final-hardening-test.js` (25 checks), `npm run test:hardening`. `control/ws-probe.js`.
+
+### Verified
+- `npm run test:all`: **393 checks PASS, 0 FAIL** (12 suite). Probe 101 được kiểm tra bằng local HTTP server thật.
+
 ## 2.3.5 — Sửa iOS → VPS: tự fallback VLESS TCP khi forwarder chặn WS Upgrade
 
 ### Root cause

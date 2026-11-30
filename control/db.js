@@ -476,12 +476,14 @@ function changeQuota(id, action, deltaBytes, quotaBytes, actor) {
   let after;
   if (action === 'set') after = quotaBytes;
   else if (action === 'add') after = before + deltaBytes;
-  else if (action === 'reduce') after = before - deltaBytes;
+  else if (action === 'reduce') after = Math.max(1, before - deltaBytes);
   else after = 0;
-  after = Math.max(0, Math.round(after));
+  // 0 means unlimited across the app. Clamp to 1 byte for "reduce" so cutting
+  // a quota past zero cannot silently grant unlimited data.
+  after = action === 'reduce' ? Math.max(1, Math.round(after)) : Math.max(0, Math.round(after));
   db.exec('BEGIN');
   try {
-    stmt('UPDATE users SET quota_bytes=?, exhausted=CASE WHEN ? > 0 THEN CASE WHEN ? >= ? THEN 1 ELSE 0 END ELSE exhausted END WHERE id=?')
+    stmt('UPDATE users SET quota_bytes=?, exhausted=CASE WHEN ? > 0 THEN CASE WHEN ? >= ? THEN 1 ELSE 0 END ELSE 0 END WHERE id=?')
       .run(after, after, u.used_upload + u.used_download, after, id);
     stmt('INSERT INTO quota_history (user_id, ts, action, delta_bytes, quota_before, quota_after, actor) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, now(), action, after - before, before, after, actor);
