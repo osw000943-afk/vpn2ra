@@ -43,9 +43,15 @@
   function healthState(result, e) {
     const last = Number(e.lastTrafficAt) || 0;
     const stale = Math.max(1000, Number(e.staleMs) || 30000);
-    // Live socket gone and traffic old: the tunnel is quiet/stale, not
-    // "connecting". Keep this distinct from a fresh OFFLINE/RECONNECTING.
-    const quietStale = e.wsOpen !== true && e.bytesObserved === true && last > 0 && Date.now() - last > stale;
+    const live = Number(e.lastLivenessAt) || 0;
+    const liveAge = live ? Date.now() - live : Infinity;
+    // NO_TRAFFIC means "a tunnel is (or just was) up but carries no payload".
+    // It must never describe an account that simply has no live socket: that
+    // is OFFLINE/CONNECTING, and reporting NO_TRAFFIC there pushed clients into
+    // pointless reconnect cycles. An open socket that still answers keepalives
+    // is healthy-but-idle, not quiet/stale.
+    const quietStale = e.wsOpen === true && e.bytesObserved === true && last > 0 &&
+      Date.now() - last > stale && liveAge > stale;
     if (quietStale) return HEALTH.NO_TRAFFIC;
     if (!e.desired) return HEALTH.OFFLINE;
     if (e.authFailure === true) return HEALTH.AUTHENTICATION_FAILED;
@@ -72,6 +78,12 @@
     const internetReachable = e.internetReachable;
     const lastError = e.lastError ? String(e.lastError) : '';
     const attempts = Math.max(0, Number(e.attempts) || 0);
+    // Socket liveness (WS ping/pong or any frame) is independent from payload
+    // traffic. An idle-but-open tunnel answers keepalives, so it must never be
+    // reported as a dead tunnel and must never trigger a client reconnect.
+    const lastLiveness = Number(e.lastLivenessAt) || 0;
+    const livenessAge = lastLiveness ? now - lastLiveness : Infinity;
+    const socketAlive = wsOpen && livenessAge <= staleMs;
 
     if (!desired) return { state: 'disconnected', label: LABELS.disconnected, cause: null, verified: false };
     if (internetReachable === false) {
@@ -84,6 +96,11 @@
     }
     if (wsOpen && hasBytes && age <= freshMs) {
       return { state: 'connected', label: LABELS.connected, cause: null, verified: true };
+    }
+    if (socketAlive && hasBytes) {
+      // Open socket that still answers keepalives: healthy but idle. Report it
+      // as connected with an explicit idle cause instead of "reconnecting".
+      return { state: 'connected', label: LABELS.connected, cause: 'tunnel_idle', verified: true };
     }
     if (wsOpen && hasBytes) {
       return { state: 'reconnecting', label: LABELS.reconnecting,

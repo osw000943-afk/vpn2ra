@@ -117,7 +117,7 @@ async function main() {
   check('oversized VMess headers keep account attribution', /cap = HTTP_METHOD[\s\S]{0,120}1024/.test(mux) &&
     /const identity = identify\(head\)/.test(mux) && /headerBytes: 0,/.test(mux) &&
     /parseVmessHeader\(head, identity\)/.test(mux));
-  check('quota reset clears exhausted in one statement', /ELSE 0 END WHERE id=\?/.test(dbCode));
+  check('quota reset clears exhausted in one statement', /exhausted=CASE[\s\S]{0,400}WHERE id=\?/.test(dbCode));
 
   // --- Frontend guards (static) ---
   const app = fs.readFileSync(path.join(ROOT, 'web', 'app.js'), 'utf8');

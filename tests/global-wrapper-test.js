@@ -104,8 +104,15 @@ function main() {
     check('endpoint wrapped to binary WS', ep.transport === 'ws' && ep.path === '/vpn/wrapped' && ep.host === 'host.example.com' && ep.tls === false);
 
     const eff = wrapper.applyConnectionConfig({ wsPath: '/old', wsHost: 'old.example.com', destinationDomain: 'vpn.example.com', sni: 'sni.example.com' });
-    check('connection config wrapped without changing destination', eff.transport === 'ws' && eff.wsPath === '/vpn/wrapped' &&
+    check('connection config wrapped without changing destination', eff.transport === 'ws' && eff.wsPath === '/vpn/wrapped/old' &&
       eff.wsHost === 'host.example.com' && eff.destinationDomain === 'vpn.example.com' && eff.sni === 'sni.example.com');
+    // Regression: wrapping used to REPLACE wsPath, which dropped the per-user
+    // token and made every WS upgrade fail authentication.
+    const effToken = wrapper.applyConnectionConfig({ wsPath: '/vpn/TOKEN123', destinationDomain: 'vpn.example.com' });
+    check('connection config wrap preserves the per-user token segment',
+      effToken.wsPath === '/vpn/wrapped/vpn/TOKEN123');
+    const uriToken = decodeVMess(wrapper.applyUri(BASE_URI, { path: '/vpn/TOKEN123' }));
+    check('URI wrap preserves the per-user token segment', uriToken.path === '/vpn/wrapped/vpn/TOKEN123');
 
     const uri = wrapper.applyUri(BASE_URI);
     const obj = decodeVMess(uri);

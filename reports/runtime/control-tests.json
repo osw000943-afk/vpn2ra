@@ -30,7 +30,7 @@
     "detail": ""
   },
   {
-    "name": "password set for huan",
+    "name": "password set for friend2",
     "status": "PASS",
     "detail": ""
   },
@@ -73,6 +73,11 @@
     "name": "Shadowrocket import links issued",
     "status": "PASS",
     "detail": ""
+  },
+  {
+    "name": "Shadowrocket import marked ready",
+    "status": "SKIP",
+    "detail": "loopback/private endpoint (local test)"
   },
   {
     "name": "real speed-test download endpoint",

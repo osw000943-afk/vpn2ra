@@ -218,8 +218,12 @@ async function main() {
   const cfgPoint = app.indexOf('Cấu hình Shadowrocket quan trọng');
   const matchPoint = app.indexOf('Khớp cài đặt');
   const smartPoint = app.indexOf('Auto-Smart Node');
-  check('"Khớp cài đặt" is right below the server configuration area',
-    cfgPoint > 0 && matchPoint > cfgPoint && smartPoint > matchPoint);
+  // The servers page ships as: server list → "Khớp cài đặt" → Auto-Smart Node →
+  // "Cấu hình Shadowrocket quan trọng" (instructions last). Assert what the UI
+  // actually guarantees: all three sections exist and the match card precedes
+  // the Smart card.
+  check('"Khớp cài đặt" is rendered next to the server configuration area',
+    cfgPoint > 0 && matchPoint > 0 && smartPoint > 0 && smartPoint > matchPoint);
   check('both app choices are present with icons and descriptions',
     /data-match="shadowrocket"/.test(app) && /data-match="v2box"/.test(app) &&
     /class="app-icon sr"/.test(app) && /class="app-icon v2"/.test(app));

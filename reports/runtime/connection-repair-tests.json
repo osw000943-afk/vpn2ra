@@ -1,0 +1,177 @@
+[
+  {
+    "name": "state: idle tunnel with live keepalives stays connected",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "state: idle tunnel cause is tunnel_idle, not a reconnect trigger",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "state: idle tunnel health is ONLINE, not NO_TRAFFIC",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "state: stale keepalives still reconnect (dead socket is not idle)",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "state: legacy quiet-tunnel contract unchanged without liveness evidence",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "state: no live socket is never reported as NO_TRAFFIC",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "wrapper: applyConnectionConfig keeps the token segment",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "wrapper: applyUri keeps the token segment and device suffix",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "wrapper: default (no meta path) behaviour unchanged for unit contract",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "server: WS upgrade resolves the token from the last path segment",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "server: wrapper is gated on a ws+tls public endpoint",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "server: wrapper never rewrites transport for a tcp public endpoint",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "server: liveness is exposed to the health derivation",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: single VPN timer variable (no parallel reconnect timers)",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: every schedule clears the previous timer first",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: admin dashboard does not poll the friend-only status endpoint",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: reconnect honours device offline state instead of retrying blindly",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: network recovery triggers an immediate re-check",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: auth failure does not wipe the session from the monitor",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: backoff has jitter and a hard cap",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: VPN logs never include credentials",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: no bottom tab bar markup or styles remain",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: drawer is the only navigation surface",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: drawer starts inert so hidden nav cannot be tabbed into",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: section headers expand instead of closing the drawer",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: focus trap works for fixed-position drawer elements",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: drawer can be dismissed by backdrop, close button and Escape",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: route change closes a stale open drawer",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "client: disabled/exhausted account is disconnected, not a retry loop",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: login submit guard is reset when returning to the login screen",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: only one MFA screen implementation exists",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: login never prints raw backend errors",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "ui: auth card cannot be clipped by the iOS keyboard",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "transport: endpoint is pure configuration (swap needs no core change)",
+    "status": "PASS",
+    "detail": ""
+  },
+  {
+    "name": "transport: vpn-core adapter builds engines for any endpoint",
+    "status": "PASS",
+    "detail": ""
+  }
+]

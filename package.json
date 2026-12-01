@@ -27,10 +27,12 @@
     "test:transport": "node tests/transport-test.js",
     "bench:transport": "node tests/transport-benchmark.js",
     "vps:preflight": "bash scripts/vps-preflight.sh",
-    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js && node tests/account-management-test.js && node tests/gaming-test.js && node tests/security-test.js && node tests/smart-test.js && node tests/system-fix-test.js && node tests/config-export-test.js && node tests/vpn-architecture-test.js && node tests/final-hardening-test.js && node tests/sni-config-test.js && node tests/transport-test.js && node tests/global-wrapper-test.js && node tests/transport-integration-test.js",
+    "test:all": "node tests/control-test.js && node tests/core-upgrade-test.js && node tests/app-api-test.js && node tests/optimization-test.js && node tests/account-management-test.js && node tests/gaming-test.js && node tests/security-test.js && node tests/smart-test.js && node tests/system-fix-test.js && node tests/config-export-test.js && node tests/vpn-architecture-test.js && node tests/final-hardening-test.js && node tests/sni-config-test.js && node tests/transport-test.js && node tests/global-wrapper-test.js && node tests/transport-integration-test.js && node tests/connection-repair-test.js && node tests/wrapper-token-e2e-test.js",
     "test:wrapper": "node tests/global-wrapper-test.js",
     "test:wrapper-integration": "node tests/transport-integration-test.js",
-    "bench:wrapper": "node tests/wrapper-benchmark.js"
+    "bench:wrapper": "node tests/wrapper-benchmark.js",
+    "test:repair": "node tests/connection-repair-test.js",
+    "test:wrapper-e2e": "node tests/wrapper-token-e2e-test.js"
   },
   "dependencies": {
     "bcryptjs": "3.0.3",

@@ -190,7 +190,7 @@ async function main() {
     /session\.role !== 'admin' && result\.ok/.test(controlServer) && /ip_redacted: true/.test(controlServer) &&
     /hop\.ip_redacted/.test(app));
   check('UI integrates quota meter, allowlisted path diagnostics and live users',
-    app.includes('usageMeterHtml(') && app.includes("api('/api/network/path'") && app.includes('/api/admin/live-users?'));
+    app.includes('usageMeterHtml(') && /api\(`\/api\/network\/path/.test(app) && app.includes('/api/admin/live-users?'));
   check('UI warns when endpoint is loopback/LAN', /endpoint localhost\/LAN/.test(app));
   check('servers UI uses VPN server metadata for export', /vpn_server/.test(app.slice(app.indexOf('async function servers()'), app.indexOf('async function gaming()'))));
 

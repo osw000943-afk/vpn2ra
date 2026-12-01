@@ -299,20 +299,35 @@ async function refreshWsCapability() {
       wsCapability = { ok: null, at: Date.now(), reason: 'no_active_subscription' };
       return wsCapability;
     }
-    const r = await wsUpgradeProbe(publicOrigin(), `${ep.path || '/vpn'}/${encodeURIComponent(token)}`);
+    // Probe the exact path a wrapped client will use, otherwise the probe can
+    // pass while every real client path is rejected.
+    const basePath = `${ep.path || '/vpn'}/${encodeURIComponent(token)}`;
+    const probePath = wrapperActive()
+      ? globalWrapper.applyConnectionConfig({ wsPath: basePath }, {}).wsPath
+      : basePath;
+    const r = await wsUpgradeProbe(publicOrigin(), probePath);
     wsCapability = { ok: r.ok === true, at: Date.now(), reason: r.reason || `http_${r.status}` };
   } catch (e) {
     wsCapability = { ok: null, at: Date.now(), reason: e.code || e.message };
   }
   return wsCapability;
 }
+// The global wrapper only makes sense when the public endpoint already
+// terminates TLS and can carry a WS upgrade. Forcing WS on a plain TCP public
+// port would contradict the configured public transport and break clients that
+// follow it, so the wrapper stays inert there instead of rewriting configs.
+function wrapperActive() {
+  if (!globalWrapper.isEnabled()) return false;
+  const ep = publicEndpoint();
+  return ep.transport === 'ws' && ep.tls === true;
+}
 function clientEndpoint() {
   const ep = publicEndpoint();
-  if (ep.transport === 'ws' && wsCapability.ok === false && !globalWrapper.isEnabled()) {
+  if (ep.transport === 'ws' && wsCapability.ok === false && !wrapperActive()) {
     // Keep TLS/SNI: a TLS-only mux rejects plaintext TCP on its public port.
     return { ...ep, transport: 'tcp', path: '', fallback_reason: 'ws_upgrade_unavailable' };
   }
-  return globalWrapper.applyEndpoint(ep);
+  return wrapperActive() ? globalWrapper.applyEndpoint(ep) : ep;
 }
 function publicOrigin() {
   const ep = publicEndpoint();
@@ -338,7 +353,13 @@ function endpointConnectionDefaults(ep, overrides = {}) {
 }
 function effectiveConnectionConfig(userId, ep, overrides) {
   const resolved = sniConfig.resolve(endpointConnectionDefaults(ep, overrides), cdb.getConnectionConfig(userId));
-  return globalWrapper.applyConnectionConfig(resolved, { serverType: overrides && overrides.serverType });
+  // Pass the resolved WS path so the wrapper prefixes it instead of replacing
+  // it. The token segment must survive wrapping or the WS upgrade is rejected.
+  if (!wrapperActive()) return resolved;
+  return globalWrapper.applyConnectionConfig(resolved, {
+    serverType: overrides && overrides.serverType,
+    wsPath: resolved.wsPath
+  });
 }
 function connectionConfigResponse(userId, ep, overrides) {
   const saved = cdb.getConnectionConfig(userId);
@@ -433,6 +454,7 @@ function verifiedConnectionState(user) {
     connection_evidence: muxOpen ? 'port_mux_socket' : (stats.tunnel_open ? 'ws_pair' : null),
     bytesObserved: stats.used_bytes !== null && Number(stats.used_bytes) > 0,
     lastTrafficAt: stats.last_traffic_at ? Date.parse(stats.last_traffic_at) : 0,
+    lastLivenessAt: stats.last_liveness_at ? Date.parse(stats.last_liveness_at) : 0,
     internetReachable: internetState.ok,
     dnsFailure: internetState.dns_ok === false,
     serverReady: processAlive(readPid('sing-box')) && processAlive(readPid('port-mux')),
@@ -531,7 +553,10 @@ function vmessUri(u, deviceId = null, opts = {}) {
   };
   if (tls && eff.alpn) obj.alpn = String(eff.alpn);
   const uri = `vmess://${Buffer.from(JSON.stringify(obj)).toString('base64')}`;
-  return globalWrapper.applyUri(uri, { serverType: opts.serverType || 'main' });
+  // The wrapper must only decorate the URI; the token-bearing path is already
+  // final here and is passed through verbatim.
+  if (!wrapperActive()) return uri;
+  return globalWrapper.applyUri(uri, { serverType: opts.serverType || 'main', path: pathValue });
 }
 
 
@@ -560,7 +585,8 @@ function experimentalUri(u, deviceId = null) {
     sni: sni
   };
   const uri = `vmess://${Buffer.from(JSON.stringify(obj)).toString('base64')}`;
-  return globalWrapper.applyUri(uri, { serverType: 'main' });
+  if (!wrapperActive()) return uri;
+  return globalWrapper.applyUri(uri, { serverType: 'main', path: pathValue });
 }
 function buildFullTunnelProfile(u, deviceId = null, opts = {}) {
   const v = cdb.getVpnClient(u.id);
@@ -1521,7 +1547,17 @@ app.post('/api/admin/api24', async (req, reply) => {
 // ---- Global WebSocket Wrapping: applies to every virtual server node ----
 app.get('/api/admin/wrapper', async (req, reply) => {
   if (!guard(req, reply, 'admin')) return;
-  return reply.header('Cache-Control', 'no-store').send({ ok: true, ...globalWrapper.snapshot() });
+  const ep = publicEndpoint();
+  const active = wrapperActive();
+  return reply.header('Cache-Control', 'no-store').send({
+    ok: true,
+    ...globalWrapper.snapshot(),
+    effective: {
+      active,
+      reason: active ? 'applied' : (!globalWrapper.isEnabled() ? 'disabled'
+        : (ep.transport !== 'ws' ? 'public_transport_not_ws' : 'public_tls_disabled'))
+    }
+  });
 });
 app.post('/api/admin/wrapper', async (req, reply) => {
   const a = guard(req, reply, 'admin'); if (!a || !csrfOk(req, a)) return reply.code(401).send({ ok: false, error: 'unauthorized' });
@@ -3560,9 +3596,17 @@ function liveStats(user) {
   const lastData = Math.max(wsLast, Number.isFinite(dbLast) ? dbLast : 0);
   const active = lastData > 0 && now - lastData <= 60000;
   const wsOpen = activeWs.has(u.id);
+  // Keepalive liveness of the live sockets, independent of payload traffic.
+  // Without this an idle-but-healthy tunnel is indistinguishable from a dead
+  // one and gets reported as NO_TRAFFIC, which makes clients reconnect for no
+  // reason.
+  let lastLiveness = 0;
+  const pairs = activeWs.get(u.id);
+  if (pairs) for (const p of pairs) lastLiveness = Math.max(lastLiveness, Number(p.lastLiveness) || 0);
   return {
     active,
     tunnel_open: wsOpen,
+    last_liveness_at: lastLiveness > 0 ? new Date(lastLiveness).toISOString() : null,
     transport_observed: active && !wsOpen ? (control.publicTransport === 'tcp' ? 'tcp' : 'tls') : (wsOpen ? 'ws' : null),
     last_traffic_at: lastData > 0 ? new Date(lastData).toISOString() : null,
     // Bytes per second. liveTraffic is a cumulative counter of all bytes
@@ -3611,7 +3655,11 @@ app.server.on('upgrade', (req, socket, head) => {
     return;
   }
   const matchedPrefix = wsPrefixes.find((p) => u.pathname.startsWith(p));
+  // The token is always the LAST path segment. This keeps the legacy
+  // /vpn/<token> form working while allowing a configured wrapper prefix
+  // (/vpn/wrapped/vpn/<token>) without breaking authentication.
   let token = u.pathname.slice(matchedPrefix.length);
+  if (token.includes('/')) token = token.slice(token.lastIndexOf('/') + 1);
   let deviceId = null;
   const dot = token.lastIndexOf('.');
   if (dot > 0) {

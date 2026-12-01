@@ -160,6 +160,18 @@ function isEnabled(serverType) {
   return enabledFor(getConfig(), serverType);
 }
 
+// A wrapper path is a *prefix*, never the whole path: the VMess-WS endpoint is
+// authenticated by the per-user token in the last path segment. Replacing the
+// path with a fixed value (the previous behaviour) silently dropped the token,
+// so every wrapped client was rejected at the WS upgrade and the tunnel died
+// right after the first handshake. Join instead of replace.
+function wrappedPath(basePath, cfg) {
+  const prefix = String((cfg && cfg.path) || '').replace(/\/+$/, '');
+  if (!prefix) return basePath || '';
+  const tail = String(basePath || '').replace(/^\/+/, '');
+  return tail ? `${prefix}/${tail}` : prefix;
+}
+
 function applyEndpoint(endpoint, meta = {}) {
   const cfg = getConfig();
   if (!enabledFor(cfg, meta.serverType) || !endpoint) return endpoint;
@@ -170,7 +182,7 @@ function applyEndpoint(endpoint, meta = {}) {
     port: endpoint.port,
     tls: cfg.tls_enabled,
     sni: cfg.host || endpoint.sni,
-    path: cfg.path
+    path: meta.wsPath ? wrappedPath(meta.wsPath, cfg) : cfg.path
   };
 }
 
@@ -179,7 +191,7 @@ function applyConnectionConfig(connectionConfig, meta = {}) {
   if (!enabledFor(cfg, meta.serverType)) return connectionConfig;
   const out = { ...connectionConfig };
   out.transport = cfg.type;
-  out.wsPath = cfg.path;
+  out.wsPath = wrappedPath(meta.wsPath || connectionConfig.wsPath, cfg);
   if (cfg.host) out.wsHost = cfg.host;
   out.binaryMode = cfg.binary_mode;
   out.maxFrameBytes = cfg.max_frame_size;
@@ -196,7 +208,7 @@ function applyUri(uri, meta = {}) {
       const obj = JSON.parse(Buffer.from(uri.slice('vmess://'.length), 'base64').toString('utf8'));
       if (!obj || typeof obj !== 'object') return uri;
       obj.net = cfg.type === 'wss' ? 'ws' : cfg.type;
-      obj.path = cfg.path;
+      obj.path = meta.path ? wrappedPath(meta.path, cfg) : cfg.path;
       if (cfg.host) obj.host = cfg.host;
       if (cfg.tls_enabled) {
         obj.tls = 'tls';

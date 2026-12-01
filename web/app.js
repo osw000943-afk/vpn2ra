@@ -138,9 +138,12 @@ async function api(path, opts = {}, refreshed = false, timeoutMs = 9000) {
         sessionStorage.setItem('csrf', fresh.csrf);
         return api(path, opts, true, timeoutMs);
       }
+      stopVpnMonitor();
       sessionStorage.clear(); location.href = '/';
     }
-    throw new Error(d.error || `HTTP ${r.status}`);
+    const err = new Error(d.error || `HTTP ${r.status}`);
+    err.status = r.status;
+    throw err;
   }
   return d;
 }
@@ -340,19 +343,16 @@ function buildNavModel(builders) {
   return sections;
 }
 let navigateTo = null;
-let headerStatusTimer = null;
 
 function shell(title) {
   const theme = localStorage.getItem('tiktunnel_theme') === 'light' ? 'light' : 'dark';
-  const collapsed = localStorage.getItem('tiktunnel_sidebar') === 'collapsed';
   document.documentElement.dataset.theme = theme;
-  document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
   const initial = String(me?.username || '?').slice(0, 1).toUpperCase();
   const themeIcon = theme === 'light' ? 'moon' : 'sun';
   const themeLabel = theme === 'light' ? 'Dark mode' : 'Light mode';
-  const toggleGlyph = collapsed ? 'panel-right' : 'panel-left';
   return `<div class="layout">
-    <aside class="sidebar" id="sidebar">
+    <aside class="sidebar" id="sidebar" aria-label="Điều hướng chính" aria-hidden="true" inert>
+      <button class="drawer-close" id="drawer-close" type="button" aria-label="Đóng menu">${icon('x')}</button>
       <div class="brand"><span class="brand-mark" id="brand-mark"><img src="/assets/branding/mark.svg" alt="" loading="eager" onerror="this.parentElement.textContent='T';this.parentElement.classList.add('fallback')"></span><span><b>TikTunnl</b><small>Cloud VPN Control</small></span></div>
       <div class="side-scroll">
         <div class="side-label"><span>Điều hướng</span></div>
@@ -363,7 +363,6 @@ function shell(title) {
         <button class="ghost small" id="theme-toggle" aria-label="${themeLabel}">${icon(themeIcon)}<span>${themeLabel}</span></button>
         <button class="ghost small" id="logout">${icon('logout')}<span>Đăng xuất</span></button>
       </div>
-      <button class="sidebar-toggle" id="sidebar-toggle" aria-label="${collapsed ? 'Mở rộng menu' : 'Thu gọn menu'}" aria-expanded="${!collapsed}">${icon(toggleGlyph)}</button>
     </aside>
     <div class="main"><header class="topbar">
       <button class="ghost icon-btn menu-btn" id="menu-toggle" aria-label="Mở menu" aria-expanded="false">${icon('menu')}</button>
@@ -376,37 +375,17 @@ function shell(title) {
         <button class="ghost icon-btn" id="clear-cache" aria-label="Tải lại không dùng cache">${icon('refresh')}</button>
       </div>
       <div class="notif-panel" id="notif-panel" role="dialog" aria-label="Thông báo" hidden></div>
-    </header><main id="panel"></main></div></div>
-    <nav class="bottom-nav" id="bottom-nav" aria-label="Điều hướng nhanh"></nav>
-    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>`;
+    </header><main id="panel"></main></div>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div></div>`;
 }
 
-async function refreshHeaderStatus() {
+// The connection chip has exactly ONE writer: the VPN monitor (setVpnState).
+// A second 20s poller used to write the same chip and raced the monitor,
+// producing flickering/inconsistent labels. This helper only enriches the
+// tooltip.
+function updateConnChipDetail(title) {
   const chip = document.getElementById('conn-chip');
-  if (!chip) return;
-  const text = chip.querySelector('.conn-text');
-  try {
-    if (me?.role === 'admin') {
-      const d = await api('/api/admin/vpn/status');
-      const up = !!(d.vpn_core?.sing_box && d.vpn_core?.port_mux);
-      chip.dataset.state = up ? 'connected' : 'failed';
-      chip.title = `sing-box ${d.vpn_core?.sing_box ? 'up' : 'down'} · port-mux ${d.vpn_core?.port_mux ? 'up' : 'down'}`;
-      if (text) text.textContent = up ? 'VPN Core online' : 'VPN Core down';
-    } else {
-      const d = await api('/api/vpn/status');
-      const cs = d.connection_state || {};
-      const state = cs.state || (d.tunnel_active ? 'connected' : 'disconnected');
-      chip.dataset.state = state === 'connected' ? 'connected'
-        : state === 'reconnecting' ? 'reconnecting'
-        : state === 'connection_failed' ? 'failed'
-        : state === 'connecting' || state === 'handshaking' ? 'connecting' : 'disconnected';
-      chip.title = [d.public_endpoint, cs.cause].filter(Boolean).join(' · ');
-      if (text) text.textContent = cs.label || (d.tunnel_active ? 'Connected' : 'Disconnected');
-    }
-  } catch {
-    chip.dataset.state = 'unknown';
-    if (text) text.textContent = 'Không rõ';
-  }
+  if (chip) chip.title = String(title || '');
 }
 let notifTimer = null;
 let notifOutside = null;
@@ -440,9 +419,6 @@ function bindShell() {
   if (connChip) connChip.onclick = () => {
     if (navigateTo) navigateTo(me?.role === 'admin' ? 'Monitoring' : 'Connection');
   };
-  clearInterval(headerStatusTimer);
-  refreshHeaderStatus();
-  headerStatusTimer = setInterval(refreshHeaderStatus, 20000);
   const notifBtn = document.getElementById('notif-btn');
   const notifPanel = document.getElementById('notif-panel');
   notifBtn.onclick = async () => {
@@ -476,31 +452,65 @@ function bindShell() {
   const sidebar = document.getElementById('sidebar');
   const backdrop = document.getElementById('sidebar-backdrop');
   const menuBtn = document.getElementById('menu-toggle');
-  const closeSidebar = () => {
-    sidebar.classList.remove('open'); backdrop.classList.remove('show');
-    menuBtn.setAttribute('aria-expanded', 'false');
+  const drawerClose = document.getElementById('drawer-close');
+  let lastFocused = null;
+  const focusables = () => [...sidebar.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),[tabindex]:not([tabindex="-1"])')]
+    // offsetParent is null for every position:fixed element, which made the
+    // old filter return an empty list and silently disabled focus management.
+    .filter((el) => el.getClientRects().length > 0);
+  const setDrawer = (open, { restoreFocus = true } = {}) => {
+    if (!sidebar || !backdrop) return;
+    sidebar.classList.toggle('open', !!open);
+    backdrop.classList.toggle('show', !!open);
+    if (menuBtn) menuBtn.setAttribute('aria-expanded', String(!!open));
+    document.body.classList.toggle('drawer-open', !!open);
+    sidebar.setAttribute('aria-hidden', String(!open));
+    sidebar.inert = !open;
+    if (open) {
+      lastFocused = document.activeElement;
+      const first = focusables()[0];
+      if (first) setTimeout(() => { try { first.focus(); } catch {} }, 0);
+    } else if (restoreFocus && lastFocused && lastFocused !== document.body) {
+      try { lastFocused.focus(); } catch {}
+      lastFocused = null;
+    }
   };
-  menuBtn.onclick = () => {
-    sidebar.classList.add('open'); backdrop.classList.add('show');
-    menuBtn.setAttribute('aria-expanded', 'true');
-  };
-  backdrop.onclick = closeSidebar;
-  const sideToggle = document.getElementById('sidebar-toggle');
-  if (sideToggle) sideToggle.onclick = () => {
-    const collapsed = document.documentElement.dataset.sidebar !== 'collapsed';
-    document.documentElement.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
-    localStorage.setItem('tiktunnel_sidebar', collapsed ? 'collapsed' : 'expanded');
-    sideToggle.innerHTML = icon(collapsed ? 'panel-right' : 'panel-left');
-    sideToggle.setAttribute('aria-label', collapsed ? 'Mở rộng menu' : 'Thu gọn menu');
-    sideToggle.setAttribute('aria-expanded', String(!collapsed));
-  };
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    closeSidebar();
-    if (!notifPanel.hidden) { notifPanel.hidden = true; notifBtn.setAttribute('aria-expanded', 'false'); }
+  const closeSidebar = () => setDrawer(false);
+  const openSidebar = () => setDrawer(true);
+  if (menuBtn) menuBtn.onclick = (e) => { e.stopPropagation(); openSidebar(); };
+  if (backdrop) backdrop.onclick = closeSidebar;
+  if (drawerClose) drawerClose.onclick = closeSidebar;
+  // Selecting a route closes the drawer. Section headers must NOT close it:
+  // they only expand/collapse a group, and the previous delegated selector
+  // included [data-section-btn], so tapping a group closed the drawer
+  // immediately and made sub-menus unreachable.
+  sidebar?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-tab]')) closeSidebar();
   });
+  window.__ttCloseDrawer = closeSidebar;
+  // Drawer is the single navigation surface on all screen sizes.
+  // Sidebar toggle (collapse/expand) removed; button stays hidden via CSS.
+  const onKeydown = (e) => {
+    if (e.key === 'Escape') {
+      closeSidebar();
+      if (!notifPanel.hidden) { notifPanel.hidden = true; notifBtn.setAttribute('aria-expanded', 'false'); }
+      return;
+    }
+    // Keep keyboard focus inside the open drawer.
+    if (e.key === 'Tab' && sidebar.classList.contains('open')) {
+      const items = focusables();
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  };
+  if (window.__ttDrawerKeydown) document.removeEventListener('keydown', window.__ttDrawerKeydown);
+  window.__ttDrawerKeydown = onKeydown;
+  document.addEventListener('keydown', onKeydown);
   document.getElementById('clear-cache').onclick = () => { location.href = location.pathname + '?r=' + Date.now(); };
   document.getElementById('logout').onclick = async () => {
+    stopVpnMonitor();
     try { await api('/api/auth/logout', { method: 'POST' }); } catch {}
     sessionStorage.clear(); location.href = '/';
   };
@@ -509,7 +519,6 @@ function mount(title, builders, initial) {
   root.innerHTML = shell(title);
   bindShell();
   const nav = document.getElementById('tabs');
-  const bottomNav = document.getElementById('bottom-nav');
   const keys = Object.keys(builders);
   const sections = buildNavModel(builders);
   const sectionByTab = new Map();
@@ -518,12 +527,12 @@ function mount(title, builders, initial) {
   let currentTab = null;
   let showSeq = 0;
 
-  const isCollapsed = () => document.documentElement.dataset.sidebar === 'collapsed'
-    && !window.matchMedia('(max-width:980px)').matches;
   const closeDrawer = () => {
+    if (typeof window.__ttCloseDrawer === 'function') return window.__ttCloseDrawer();
     document.getElementById('sidebar')?.classList.remove('open');
     document.getElementById('sidebar-backdrop')?.classList.remove('show');
     document.getElementById('menu-toggle')?.setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('drawer-open');
   };
 
   function renderNav() {
@@ -547,27 +556,19 @@ function mount(title, builders, initial) {
       b.onclick = () => {
         const sec = sections.find((s) => s.id === b.dataset.sectionBtn);
         if (!sec) return;
-        if (isCollapsed() || sec.tabs.length === 1) { show(lastBySection[sec.id] || sec.tabs[0]); closeDrawer(); return; }
+        if (sec.tabs.length === 1) { show(lastBySection[sec.id] || sec.tabs[0]); closeDrawer(); return; }
         const group = b.closest('.nav-group');
-        if (!group.classList.contains('open')) {
-          show(lastBySection[sec.id] || sec.tabs[0]);
-          closeDrawer();
-        } else {
-          group.classList.remove('open');
-          b.setAttribute('aria-expanded', 'false');
-        }
-      };
-    });
-  }
-
-  function renderBottomNav() {
-    if (!bottomNav) return;
-    bottomNav.innerHTML = sections.map((sec) => `<button type="button" data-bottom-section="${esc(sec.id)}" aria-label="${esc(sec.label)}">
-      <span class="tab-icon">${icon(sec.icon)}</span><span class="bn-label">${esc(sec.label)}</span></button>`).join('');
-    bottomNav.querySelectorAll('[data-bottom-section]').forEach((b) => {
-      b.onclick = () => {
-        const sec = sections.find((s) => s.id === b.dataset.bottomSection);
-        if (sec) show(lastBySection[sec.id] || sec.tabs[0]);
+        const willOpen = !group.classList.contains('open');
+        // Accordion: expanding a group must not navigate and must not close the
+        // drawer, otherwise the sub-menu can never be reached.
+        nav.querySelectorAll('.nav-group').forEach((g) => {
+          if (g === group) return;
+          g.classList.remove('open');
+          const other = g.querySelector('.nav-section');
+          if (other) other.setAttribute('aria-expanded', 'false');
+        });
+        group.classList.toggle('open', willOpen);
+        b.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
       };
     });
   }
@@ -587,13 +588,6 @@ function mount(title, builders, initial) {
       const btn = g.querySelector('.nav-section');
       if (btn) btn.setAttribute('aria-expanded', active ? 'true' : 'false');
     });
-    if (bottomNav) {
-      bottomNav.querySelectorAll('[data-bottom-section]').forEach((b) => {
-        const active = !!activeSec && b.dataset.bottomSection === activeSec.id;
-        b.classList.toggle('active', active);
-        if (active) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
-      });
-    }
     const crumb = document.getElementById('crumb-section');
     if (crumb) crumb.textContent = `TikTunnl / ${me?.role || ''} / ${activeSec ? activeSec.label : 'Control plane'}`;
     const titleEl = document.getElementById('page-title');
@@ -608,6 +602,8 @@ function mount(title, builders, initial) {
 
   async function show(name) {
     if (!keys.includes(name)) name = initial;
+    // Leaving a route must not leave the drawer open (stale overlay state).
+    if (typeof window.__ttCloseDrawer === 'function') window.__ttCloseDrawer();
     const seq = ++showSeq;
     currentTab = name;
     if (panelCleanup) { panelCleanup(); panelCleanup = null; }
@@ -642,7 +638,6 @@ function mount(title, builders, initial) {
   }
 
   renderNav();
-  renderBottomNav();
   navigateTo = show;
   let hashHandler = null;
   if (window.__ttHashHandler) window.removeEventListener('hashchange', window.__ttHashHandler);
@@ -656,43 +651,155 @@ function mount(title, builders, initial) {
   show(hashKey && keys.includes(hashKey) ? hashKey : initial);
 }
 
-async function authScreen() {
-  root.innerHTML = `<div class="center"><span class="brand-mark" style="width:52px;height:52px;font-size:24px">T</span>
-    <h1>TikTunnl Control</h1><p class="sub">Bảng điều khiển hạ tầng VPN</p>
-    <div class="card" style="width:100%;max-width:400px"><div class="panel-head"><h2>Đăng nhập</h2><span class="pill info">Control plane</span></div>
-      <form id="f">
-      <label for="u">Username</label><input id="u" autocomplete="username" required>
-      <label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required>
-      <button style="width:100%;margin-top:16px" type="submit">Đăng nhập</button></form></div>
-      <p class="sub">Truy cập được cấp cho tài khoản admin và tài khoản người dùng.</p></div>`;
-  document.getElementById('f').onsubmit = async (e) => {
+let loginSubmitting = false;
+
+function authScreen() {
+  // Session expired / logged out: stop every monitor and timer so the login
+  // screen never keeps polling in the background.
+  stopVpnMonitor({ silent: true });
+  // A previous attempt may have left the guard set (e.g. MFA flow cancelled);
+  // without this reset the submit handler would silently ignore every click.
+  loginSubmitting = false;
+  root.innerHTML = `<div class="auth-shell"><div class="auth-card">
+    <div class="auth-brand"><span class="brand-mark" style="width:44px;height:44px;font-size:20px">T</span><div><div class="auth-title">TikTunnl Control</div><div class="auth-sub">Đăng nhập vào bảng điều khiển hạ tầng VPN</div></div></div>
+    <form id="auth-form" novalidate>
+      <div class="auth-field">
+        <label for="auth-user">Tên đăng nhập</label>
+        <input id="auth-user" name="username" autocomplete="username" required placeholder="admin">
+        <span class="auth-err" id="auth-err-user" hidden></span>
+      </div>
+      <div class="auth-field">
+        <label for="auth-pass">Mật khẩu</label>
+        <input id="auth-pass" name="password" type="password" autocomplete="current-password" required placeholder="••••••••">
+        <span class="auth-err" id="auth-err-pass" hidden></span>
+      </div>
+      <span class="auth-err" id="auth-err-global" hidden></span>
+      <button type="submit" id="auth-btn" class="auth-btn">Đăng nhập</button>
+    </form>
+    <p class="auth-footer">Truy cập được cấp cho tài khoản admin và tài khoản người dùng.</p>
+  </div></div>`;
+
+  const form = document.getElementById('auth-form');
+  const btn = document.getElementById('auth-btn');
+  const errUser = document.getElementById('auth-err-user');
+  const errPass = document.getElementById('auth-err-pass');
+  const errGlobal = document.getElementById('auth-err-global');
+
+  function showFieldErr(id, msg) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (msg) { el.textContent = msg; el.hidden = false; }
+    else { el.hidden = true; el.textContent = ''; }
+  }
+  function setSubmitting(s) {
+    loginSubmitting = s;
+    btn.disabled = s;
+    btn.textContent = s ? 'Đang đăng nhập…' : 'Đăng nhập';
+  }
+  form.onsubmit = async (e) => {
     e.preventDefault();
+    if (loginSubmitting) return;
+    showFieldErr('auth-err-user', '');
+    showFieldErr('auth-err-pass', '');
+    errGlobal.hidden = true;
+    errGlobal.textContent = '';
+    const userEl = document.getElementById('auth-user');
+    const passEl = document.getElementById('auth-pass');
+    const user = String(userEl.value || '').trim();
+    const pass = String(passEl.value || '');
+    let invalid = false;
+    if (!user) { showFieldErr('auth-err-user', 'Vui lòng nhập tên đăng nhập'); userEl.focus(); invalid = true; }
+    if (!pass) { showFieldErr('auth-err-pass', 'Vui lòng nhập mật khẩu'); if (!invalid) passEl.focus(); invalid = true; }
+    if (invalid) return;
+    setSubmitting(true);
     try {
-      const d = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({
-        username: document.getElementById('u').value, password: document.getElementById('p').value }) });
-      if (d.mfa_required) return showMfaScreen(d.ticket);
+      const d = await api('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username: user, password: pass })
+      });
+      if (d.mfa_required) { setSubmitting(false); return showMfaScreen(d.ticket); }
       sessionStorage.setItem('csrf', d.csrf);
       location.href = d.role === 'admin' ? '/admin' : '/friend';
-    } catch (err) { toast(err.message); }
+    } catch (err) {
+      // Never echo raw backend/technical errors (status codes, timeouts,
+      // internal reasons) to the login screen.
+      const status = Number(err && err.status) || 0;
+      let msg = 'Không thể đăng nhập. Vui lòng thử lại.';
+      if (status === 401 || status === 400 || /invalid|username|password|auth/i.test(String(err.message || ''))) {
+        msg = 'Tên đăng nhập hoặc mật khẩu không chính xác.';
+      } else if (status === 429) {
+        msg = 'Quá nhiều lần thử. Vui lòng đợi một lát rồi thử lại.';
+      } else if (status >= 500) {
+        msg = 'Máy chủ đang gặp sự cố. Vui lòng thử lại sau.';
+      } else if (String(err.message || '').includes('timeout') || (err && err.name === 'AbortError')) {
+        msg = 'Kết nối quá thời gian chờ. Kiểm tra mạng rồi thử lại.';
+      }
+      errGlobal.textContent = msg;
+      errGlobal.hidden = false;
+      setSubmitting(false);
+    }
   };
 }
 
 function showMfaScreen(ticket) {
-  root.innerHTML = `<div class="center"><span class="brand-mark" style="width:52px;height:52px;font-size:24px">T</span>
-    <h1>Xác thực 2 bước</h1><p class="sub">Nhập mã 6 chữ số từ app xác thực.</p>
-    <div class="card" style="width:100%;max-width:400px"><form id="mf">
-      <label for="code">Mã xác thực</label><input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-      <button style="width:100%;margin-top:16px" type="submit">Xác nhận</button>
-      <button type="button" class="ghost" style="width:100%;margin-top:8px" id="mfa-back">Quay lại</button></form></div></div>`;
-  document.getElementById('mf').onsubmit = async (e) => {
+  root.innerHTML = `<div class="auth-shell"><div class="auth-card">
+    <div class="auth-brand"><span class="brand-mark" style="width:44px;height:44px;font-size:20px">T</span><div><div class="auth-title">Xác thực 2 bước</div><div class="auth-sub">Nhập mã 6 chữ số từ ứng dụng xác thực.</div></div></div>
+    <form id="auth-mfa" novalidate>
+      <div class="auth-field">
+        <label for="auth-mfa-code">Mã xác thực</label>
+        <input id="auth-mfa-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000">
+        <span class="auth-err" id="auth-err-mfa" hidden></span>
+      </div>
+      <span class="auth-err" id="auth-err-mfa-global" hidden></span>
+      <button type="submit" id="auth-mfa-btn" class="auth-btn">Xác nhận</button>
+      <button type="button" class="auth-btn ghost" id="auth-mfa-back" style="margin-top:10px">Quay lại</button>
+    </form>
+  </div></div>`;
+
+  const form = document.getElementById('auth-mfa');
+  const btn = document.getElementById('auth-mfa-btn');
+  const errCode = document.getElementById('auth-err-mfa');
+  const errGlobal = document.getElementById('auth-err-mfa-global');
+  let mfaSubmitting = false;
+
+  function showFieldErr(id, msg) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (msg) { el.textContent = msg; el.hidden = false; }
+    else { el.hidden = true; el.textContent = ''; }
+  }
+  function setSubmitting(s) {
+    mfaSubmitting = s;
+    btn.disabled = s;
+    btn.textContent = s ? 'Đang xác nhận…' : 'Xác nhận';
+  }
+  form.onsubmit = async (e) => {
     e.preventDefault();
+    if (mfaSubmitting) return;
+    showFieldErr('auth-err-mfa', '');
+    errGlobal.hidden = true;
+    errGlobal.textContent = '';
+    const codeEl = document.getElementById('auth-mfa-code');
+    const code = String(codeEl.value || '').trim();
+    if (!/^[0-9]{6}$/.test(code)) { showFieldErr('auth-err-mfa', 'Mã phải có 6 chữ số'); codeEl.focus(); return; }
+    setSubmitting(true);
     try {
-      const d = await api('/api/auth/mfa', { method: 'POST', body: JSON.stringify({ ticket, code: document.getElementById('code').value.trim() }) });
+      const d = await api('/api/auth/mfa', {
+        method: 'POST',
+        body: JSON.stringify({ ticket, code })
+      });
       sessionStorage.setItem('csrf', d.csrf);
       location.href = d.role === 'admin' ? '/admin' : '/friend';
-    } catch (err) { toast(err.message); }
+    } catch (err) {
+      const status = Number(err && err.status) || 0;
+      errGlobal.textContent = (status === 401 || status === 400 || /invalid|code|ticket/i.test(String(err.message || '')))
+        ? 'Mã xác thực không chính xác hoặc đã hết hạn.'
+        : 'Không thể xác thực. Vui lòng thử lại.';
+      errGlobal.hidden = false;
+      setSubmitting(false);
+    }
   };
-  document.getElementById('mfa-back').onclick = () => authScreen();
+  document.getElementById('auth-mfa-back').onclick = () => authScreen();
 }
 
 /* ===================================================================
@@ -3276,6 +3383,235 @@ async function adminView() {
   mount('Admin', adminBuilders, 'Overview');
 }
 
+/* =====================================================================
+   VPN Client-Side Connection State Machine
+   ===================================================================== */
+const VPN_STATE = {
+  DISCONNECTED: 'disconnected', CONNECTING: 'connecting', CONNECTED: 'connected',
+  DEGRADED: 'degraded', NO_TRAFFIC: 'no_traffic', SERVER_UNREACHABLE: 'server_unreachable',
+  DNS_FAILURE: 'dns_failure', TUNNEL_FAILURE: 'tunnel_failure',
+  RECONNECTING: 'reconnecting', AUTHENTICATION_FAILED: 'authentication_failed'
+};
+const vpnSessionId = randomId();
+let vpnState = VPN_STATE.DISCONNECTED;
+let vpnTimer = null;
+let vpnReconnectAttempts = 0;
+let vpnMonitorRole = null;            // 'friend' | 'admin' | null
+let vpnOnlineHandler = null;
+let vpnVisibilityHandler = null;
+const VPN_POLL_MS = 15000;            // healthy cadence
+const VPN_DEGRADED_POLL_MS = 30000;   // open-but-quiet cadence
+const VPN_SLOW_PROBE_MS = 60000;      // after retries are exhausted
+const VPN_RECONNECT_BASE_MS = 1000;
+const VPN_RECONNECT_MAX_MS = 30000;
+const VPN_RECONNECT_MAX_ATTEMPTS = 8;
+const VPN_RECONNECT_JITTER = 0.3;
+let vpnStateListeners = [];
+function onVpnStateChange(cb) { vpnStateListeners.push(cb); return () => { vpnStateListeners = vpnStateListeners.filter((f) => f !== cb); }; }
+const VPN_CHIP_LABELS = {
+  connected: 'Connected', reconnecting: 'Reconnecting…', connecting: 'Connecting…',
+  disconnected: 'Disconnected', connection_failed: 'Connection failed', degraded: 'Degraded',
+  no_traffic: 'No traffic', server_unreachable: 'Server unreachable', dns_failure: 'DNS failure',
+  tunnel_failure: 'Tunnel failure', authentication_failed: 'Authentication failed'
+};
+function vpnLog(event, extra = {}) {
+  // Never include credentials, UUIDs or tokens here.
+  try { console.log('[VPN]', JSON.stringify({ ts: new Date().toISOString(), session: vpnSessionId, event, ...extra })); } catch {}
+}
+function setVpnState(state, cause = null) {
+  const prev = vpnState;
+  vpnState = state;
+  vpnLog('state', { prev, state, cause });
+  vpnStateListeners.forEach((cb) => { try { cb(state, cause, prev); } catch {} });
+  const chip = document.getElementById('conn-chip');
+  if (!chip) return;
+  const map = {
+    connected: 'connected', reconnecting: 'reconnecting', connecting: 'connecting',
+    disconnected: 'disconnected', connection_failed: 'failed', degraded: 'degraded',
+    no_traffic: 'degraded', server_unreachable: 'failed', dns_failure: 'failed',
+    tunnel_failure: 'failed', authentication_failed: 'failed'
+  };
+  chip.dataset.state = map[state] || 'unknown';
+  const text = chip.querySelector('.conn-text');
+  if (text) text.textContent = VPN_CHIP_LABELS[state] || state;
+}
+// Crypto-backed jitter: the UI bundle must contain no pseudo-random data, but
+// reconnect jitter still spreads load across clients.
+function randomUnit() {
+  try {
+    const b = new Uint32Array(1);
+    crypto.getRandomValues(b);
+    return b[0] / 4294967296;
+  } catch { return 0.5; }
+}
+function vpnBackoffMs(attempt) {
+  const base = Math.max(100, VPN_RECONNECT_BASE_MS);
+  const cap = Math.max(base, VPN_RECONNECT_MAX_MS);
+  const n = Math.max(0, Math.floor(attempt));
+  if (n >= VPN_RECONNECT_MAX_ATTEMPTS) return null;
+  const jitter = 1 + (randomUnit() * 2 - 1) * VPN_RECONNECT_JITTER;
+  return Math.round(Math.min(cap, Math.max(100, base * (2 ** n) * jitter)));
+}
+function clearVpnTimer() {
+  if (vpnTimer) { clearTimeout(vpnTimer); vpnTimer = null; }
+}
+// Single scheduler: exactly one pending VPN timer exists at any time, so a
+// burst of failures/events can never create parallel reconnect loops.
+function scheduleVpnCheck(delay) {
+  clearVpnTimer();
+  if (!vpnMonitorRole || isAuthScreen()) return;
+  vpnTimer = setTimeout(vpnCheck, Math.max(0, delay));
+}
+function isAuthScreen() {
+  return !!document.getElementById('auth-form') || !!document.getElementById('auth-mfa');
+}
+function deviceOnline() {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+async function probeServerHealth() {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 4000);
+    const r = await fetch('/health', { signal: ctrl.signal, cache: 'no-store' }).finally(() => clearTimeout(t));
+    return r.ok === true;
+  } catch { return false; }
+}
+function vpnRetryDelay(reason) {
+  const delay = vpnBackoffMs(vpnReconnectAttempts);
+  if (delay === null) {
+    vpnLog('retries_exhausted', { reason, next: VPN_SLOW_PROBE_MS });
+    return VPN_SLOW_PROBE_MS;
+  }
+  vpnReconnectAttempts += 1;
+  return delay;
+}
+async function adminHealthCheck() {
+  // Admin has no personal tunnel: report the control plane and the VPN core.
+  let core = null;
+  try {
+    const d = await api('/api/admin/vpn/status', {}, false, 8000);
+    core = d.vpn_core || null;
+  } catch {}
+  const ok = await probeServerHealth();
+  const coreUp = !!(core && core.sing_box && core.port_mux);
+  setVpnState(ok ? VPN_STATE.CONNECTED : VPN_STATE.SERVER_UNREACHABLE, ok ? 'health_ok' : 'health_unreachable');
+  if (core) updateConnChipDetail(`sing-box ${core.sing_box ? 'up' : 'down'} · port-mux ${core.port_mux ? 'up' : 'down'}`);
+  if (ok && core && !coreUp) {
+    setVpnState(VPN_STATE.DEGRADED, 'vpn_core_down');
+    updateConnChipDetail(`sing-box ${core.sing_box ? 'up' : 'down'} · port-mux ${core.port_mux ? 'up' : 'down'}`);
+  }
+  vpnReconnectAttempts = 0;
+  scheduleVpnCheck(VPN_POLL_MS);
+}
+async function vpnCheck() {
+  vpnTimer = null;
+  if (!vpnMonitorRole || isAuthScreen()) return;
+  if (vpnMonitorRole === 'admin') return adminHealthCheck();
+  if (!deviceOnline()) {
+    // Physical link is gone: report it honestly and wait for the online event
+    // instead of burning retries against a dead interface.
+    if (vpnState !== VPN_STATE.DEGRADED) vpnLog('device_offline');
+    setVpnState(VPN_STATE.DEGRADED, 'device_offline');
+    vpnReconnectAttempts = 0;
+    scheduleVpnCheck(VPN_DEGRADED_POLL_MS);
+    return;
+  }
+  let d;
+  try {
+    d = await api('/api/vpn/status', {}, false, 8000);
+  } catch (e) {
+    if (e && (e.status === 401 || e.status === 403)) {
+      vpnLog('status_forbidden', { status: e.status });
+      stopVpnMonitor();
+      return;
+    }
+    const reason = e && e.message ? e.message : 'status_error';
+    const delay = vpnRetryDelay(reason);
+    setVpnState(VPN_STATE.SERVER_UNREACHABLE, reason);
+    vpnLog('reconnect_scheduled', { reason, delay });
+    scheduleVpnCheck(delay);
+    return;
+  }
+  const cs = d.connection_state || {};
+  const hs = String(cs.health_state || '').toUpperCase();
+  const legacy = String(cs.state || (d.tunnel_active ? 'connected' : 'disconnected')).toLowerCase();
+  if (hs === 'ONLINE' || legacy === 'connected') {
+    const idle = cs.cause === 'tunnel_idle';
+    setVpnState(VPN_STATE.CONNECTED, idle ? 'tunnel_idle' : null);
+    if (vpnReconnectAttempts > 0) vpnLog('reconnect_succeeded', { attempts: vpnReconnectAttempts });
+    vpnReconnectAttempts = 0;
+    scheduleVpnCheck(idle ? VPN_DEGRADED_POLL_MS : VPN_POLL_MS);
+    return;
+  }
+  if (hs === 'AUTHENTICATION_FAILED' || cs.authFailure === true) {
+    // Never wipe the session from here: that logs the user out mid-session and
+    // can loop. Surface the state and stop probing until the next boot.
+    setVpnState(VPN_STATE.AUTHENTICATION_FAILED, cs.cause || 'auth_failed');
+    vpnLog('authentication_failed', { cause: cs.cause || 'auth_failed' });
+    return;
+  }
+  if (hs === 'OFFLINE' || legacy === 'disconnected') {
+    // Disabled / exhausted / revoked account: nothing to reconnect. Poll slowly
+    // so a re-enable is picked up without a retry storm.
+    setVpnState(VPN_STATE.DISCONNECTED, cs.cause || null);
+    vpnReconnectAttempts = 0;
+    scheduleVpnCheck(VPN_DEGRADED_POLL_MS);
+    return;
+  }
+  if (hs === 'CONNECTING' || legacy === 'connecting' || legacy === 'handshaking' || legacy === 'establishing_tunnel') {
+    setVpnState(VPN_STATE.CONNECTING, cs.cause || null);
+    vpnReconnectAttempts = 0;
+    scheduleVpnCheck(5000);
+    return;
+  }
+  let state = VPN_STATE.RECONNECTING;
+  if (hs === 'DNS_FAILURE') state = VPN_STATE.DNS_FAILURE;
+  else if (hs === 'TUNNEL_FAILURE') state = VPN_STATE.TUNNEL_FAILURE;
+  else if (hs === 'SERVER_UNREACHABLE' || legacy === 'connection_failed') state = VPN_STATE.SERVER_UNREACHABLE;
+  else if (hs === 'NO_TRAFFIC') state = VPN_STATE.NO_TRAFFIC;
+  else if (hs === 'DEGRADED' || legacy === 'reconnecting') state = VPN_STATE.DEGRADED;
+  const cause = cs.cause || hs.toLowerCase() || 'unhealthy';
+  const delay = vpnRetryDelay(cause);
+  setVpnState(state, cause);
+  vpnLog('reconnect_scheduled', { reason: cause, delay });
+  scheduleVpnCheck(delay);
+}
+function startVpnMonitor(role) {
+  const nextRole = role === 'admin' ? 'admin' : 'friend';
+  // Idempotent: a second start (route change, retry) reuses the same timers.
+  if (vpnMonitorRole === nextRole && vpnTimer) return;
+  stopVpnMonitor({ silent: true });
+  vpnMonitorRole = nextRole;
+  vpnReconnectAttempts = 0;
+  if (!vpnOnlineHandler && typeof window !== 'undefined') {
+    vpnOnlineHandler = () => {
+      vpnLog('network_online');
+      vpnReconnectAttempts = 0;
+      scheduleVpnCheck(0);
+    };
+    window.addEventListener('online', vpnOnlineHandler);
+  }
+  if (!vpnVisibilityHandler && typeof document !== 'undefined') {
+    vpnVisibilityHandler = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (vpnState !== VPN_STATE.CONNECTED) scheduleVpnCheck(0);
+    };
+    document.addEventListener('visibilitychange', vpnVisibilityHandler);
+  }
+  setVpnState(VPN_STATE.CONNECTING, null);
+  scheduleVpnCheck(0);
+}
+function stopVpnMonitor({ silent = false } = {}) {
+  clearVpnTimer();
+  if (vpnOnlineHandler && typeof window !== 'undefined') window.removeEventListener('online', vpnOnlineHandler);
+  if (vpnVisibilityHandler && typeof document !== 'undefined') document.removeEventListener('visibilitychange', vpnVisibilityHandler);
+  vpnOnlineHandler = null;
+  vpnVisibilityHandler = null;
+  vpnMonitorRole = null;
+  vpnReconnectAttempts = 0;
+  if (!silent) setVpnState(VPN_STATE.DISCONNECTED, null);
+}
+
 async function boot() {
   window.__tiktunnelBooted = true;
   initBackground();
@@ -3286,6 +3622,7 @@ async function boot() {
     if (!r.ok) return authScreen();
     me = await r.json();
     if (me.csrf) sessionStorage.setItem('csrf', me.csrf);
+    startVpnMonitor(me.role);
     if (me.role === 'admin') return adminView();
     return friendView();
   } catch (e) {

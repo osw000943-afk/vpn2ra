@@ -160,7 +160,7 @@ async function main() {
   check('UI uses admin realtime stream and chart', app.includes('/api/admin/stream') && app.includes('monitor-speed-chart'));
   check('UI exposes permanent delete and bulk unlimited', app.includes('/permanent') && app.includes('quota/unlimited-all'));
   check('UI wires data-backed quota, network path and live users', app.includes('usageMeterHtml(') &&
-    app.includes("api('/api/network/path'") && app.includes('/api/admin/live-users?') && app.includes('Live Users'));
+    /api\(`\/api\/network\/path/.test(app) && app.includes('/api/admin/live-users?') && app.includes('Live Users'));
   check('UI create form defaults quota to unlimited', /id="nq"[^>]*value="0"/.test(app));
   check('new responsive shell styles are present', css.includes('.sidebar') && css.includes('.live-chip') &&
     css.includes('.chart-card') && css.includes('.path-summary') && css.includes('.usage-ring'));
